@@ -1,0 +1,662 @@
+{
+'use strict';
+const $ = s => document.querySelector(s), main = $('#main'), dlg = $('#dlg'), L = OMR.L;
+const h = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const nf = (v, d = 1) => v == null ? '–' : Number(v).toLocaleString('es-CL', { minimumFractionDigits: d, maximumFractionDigits: d });
+const pt = v => Number(v).toLocaleString('es-CL', { maximumFractionDigits: 2 });
+const pc = v => Math.round(v * 100) + '\u00a0%';
+const uid = () => Math.random().toString(36).slice(2, 10);
+const today = () => { const d = new Date(); return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-'); };
+const num = (v, d) => { const n = parseFloat(String(v).replace(',', '.')); return isFinite(n) ? n : d; };
+const clone = o => JSON.parse(JSON.stringify(o));
+const opt = (v, t, s) => `<option value="${h(v)}"${v === s ? ' selected' : ''}>${h(t)}</option>`;
+
+/* ================= Datos en este dispositivo (IndexedDB) =================
+   Cada elemento se guarda con su hora de cambio. Los resultados van por estudiante,
+   así dos equipos pueden corregir el mismo curso a la vez y luego juntarse. */
+let docs = {}, meta = {}, idb = null, bad = '', clockMax = 0, link = '', writes = 0;
+const KEY = /^(?:[ctg]-[\w]+|r-[\w]+-[\w]+\|\d{1,2})$/;
+const tx = (st, mode, fn) => new Promise((ok, no) => { const t = idb.transaction(st, mode), r = fn(t.objectStore(st)); t.oncomplete = () => ok(r?.result); t.onerror = t.onabort = () => no(t.error); });
+const conf = { get: k => tx('conf', 'readonly', s => s.get(k)), set: (k, v) => tx('conf', 'readwrite', s => v == null ? s.delete(k) : s.put(v, k)) };
+function openDb() {
+  return new Promise((ok, no) => {
+    const r = indexedDB.open('lapiz-mina', 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore('items', { keyPath: 'k' }); r.result.createObjectStore('conf'); };
+    r.onsuccess = () => ok(r.result); r.onerror = r.onblocked = () => no(r.error);
+  });
+}
+function apply(k, v, ts) {
+  meta[k] = ts; clockMax = Math.max(clockMax, ts);
+  if (k[0] === 'r') {
+    const [id, n] = k.split('|'), [, t, c] = id.split('-'), d = docs[id] || { t, c, res: {} }, res = { ...d.res };
+    if (v) res[n] = v; else delete res[n];
+    docs[id] = { ...d, res };
+  } else if (v) docs[k] = v; else delete docs[k];
+}
+async function keep(list) {
+  writes++; sync();
+  try { await tx('items', 'readwrite', s => { for (const [k, v, ts] of list) s.put({ k, v, ts }); }); bad = ''; }
+  catch { bad = 'No se pudo guardar. Descarga un respaldo'; }
+  writes--; sync();
+}
+function change(pairs) {
+  const l = pairs.map(([k, v]) => { const ts = Math.max(Date.now(), clockMax + 1); v = v ? clone(v) : null; apply(k, v, ts); return [k, v, ts]; });
+  if (l.length) { keep(l); Link.push(l); }
+}
+const get = id => docs[id];
+const all = k => Object.keys(docs).filter(i => i.startsWith(k)).map(i => docs[i]);
+const tests = () => all('t-').sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.at - a.at);
+const courses = () => all('c-').sort((a, b) => a.name.localeCompare(b.name, 'es', { numeric: true }));
+const T = id => get('t-' + id), C = id => get('c-' + id);
+function results(t, cid) { return Object.values(get(`r-${t.id}-${cid}`)?.res || {}).sort((a, b) => a.n - b.n); }
+function put(id, v) { change(id[0] === 'r' ? Object.entries(v.res || {}).map(([n, r]) => [`${id}|${n}`, r]) : [[id, v]]); }
+function putRes(t, cid, n, r) { change([[`r-${t.id}-${cid}|${n}`, r]]); }
+function del(id) { if (id[0] === 'r') { change(Object.keys(docs[id]?.res || {}).map(n => [`${id}|${n}`, null])); delete docs[id]; } else change([[id, null]]); }
+function sync() { const n = Link.count(); $('#sync').textContent = bad || (writes ? 'Guardando…' : 'Guardado') + (link ? n ? ` · ${n} ${n === 1 ? 'equipo conectado' : 'equipos conectados'}` : ' · sin otro equipo a la vista' : ''); const e = $('#linkSt'); if (e) e.textContent = linkText(); }
+let dirty = 0;
+function refresh() { clearTimeout(dirty); dirty = setTimeout(() => { if (dlg.open || stream || main.contains(document.activeElement) && document.activeElement.matches('input,textarea,select')) return refresh(); render(); }, 400); }
+
+/* ================= Sincronización directa entre equipos =================
+   Todos los equipos comparten una clave. De ella salen (a) el nombre con que se encuentran en el
+   servidor de contacto y (b) la llave AES con que se cifra todo: el servidor nunca ve ninguna de las dos. */
+const ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', SLOTS = 5;
+const newCode = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => ABC[b & 31]).join('');
+const cleanCode = s => { const m = String(s).toUpperCase().replace(/^.*#VINCULAR-/, '').replace(/[^A-Z0-9]/g, ''); return m.length === 16 && [...m].every(c => ABC.includes(c)) ? m : ''; };
+const Link = {
+  peer: null, conns: new Map(), slot: 0, key: null, name: '', gen: 0, timer: 0, state: '',
+  count() { return new Set([...this.conns.values()].filter(c => c.ready).map(c => c.peer)).size; },
+  async start(code) {
+    this.stop(); link = code || ''; if (!link) return sync(); const gen = this.gen;
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(link), 'PBKDF2', false, ['deriveBits']);
+    const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: new TextEncoder().encode('lapiz-mina-v1'), iterations: 200000 }, base, 384));
+    const key = await crypto.subtle.importKey('raw', bits.slice(16), 'AES-GCM', false, ['encrypt', 'decrypt']);
+    if (gen !== this.gen) return;
+    this.key = key; this.name = 'lapizmina-' + [...bits.slice(0, 16)].map(b => b.toString(16).padStart(2, '0')).join(''); this.slot = 0; this.open(gen);
+    this.timer = setInterval(() => { if (!document.hidden) this.peer && !this.peer.destroyed ? this.peer.open ? this.dial() : this.peer.disconnected && this.peer.reconnect() : this.open(gen); }, window.__LINK_MS || 12000);
+  },
+  stop() { this.gen++; clearInterval(this.timer); this.conns.clear(); this.peer?.destroy(); this.peer = null; this.state = ''; },
+  open(gen) {
+    if (gen !== this.gen || !navigator.onLine) { this.state = 'net'; return sync(); }
+    const p = this.peer = new Peer(`${this.name}-${this.slot}`, { debug: 0, ...(window.__PEER || {}) });
+    p.on('open', () => { if (gen !== this.gen) return; this.state = 'ok'; this.dial(); sync(); });
+    p.on('connection', c => this.wire(c));
+    p.on('error', e => {
+      if (gen !== this.gen || e.type === 'peer-unavailable') return;
+      if (e.type === 'unavailable-id') { p.destroy(); this.slot = (this.slot + 1) % SLOTS; setTimeout(() => this.open(gen), this.slot ? 50 : 8000); }
+      else { this.state = 'net'; sync(); }
+    });
+  },
+  dial() { for (let i = 0; i < SLOTS; i++) { const id = `${this.name}-${i}`, old = this.conns.get(id); if (i === this.slot || old?.ready || old && Date.now() - old.at < 20000) continue; old?.close(); this.wire(this.peer.connect(id, { reliable: true, serialization: 'binary' })); } },
+  wire(c) {
+    if (!c) return; const gen = this.gen; c.at = Date.now(); const prev = this.conns.get(c.peer); if (!prev?.ready) this.conns.set(c.peer, c);
+    c.on('open', () => { if (gen !== this.gen) return c.close(); this.send(c, { t: 'idx', m: meta }); });
+    const bye = () => { c.ready = false; if (this.conns.get(c.peer) === c) this.conns.delete(c.peer); sync(); };
+    c.on('close', bye); c.on('error', bye);
+    let q = Promise.resolve(); c.on('data', d => { q = q.then(() => gen === this.gen && this.recv(c, d)).catch(() => c.close()); });
+  },
+  async send(c, o) {
+    if (!c.open) return; const iv = crypto.getRandomValues(new Uint8Array(12)), e = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, this.key, new TextEncoder().encode(JSON.stringify(o))));
+    const b = new Uint8Array(12 + e.length); b.set(iv); b.set(e, 12); if (c.open) c.send(b.buffer);
+  },
+  async recv(c, d) { // descifrar con éxito prueba que el otro equipo tiene la clave
+    const b = new Uint8Array(d.buffer ? d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength) : d), o = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(0, 12) }, this.key, b.slice(12))));
+    if (!c.ready) { c.ready = true; this.conns.set(c.peer, c); sync(); }
+    if (o.t === 'idx') {
+      let l = [], n = 0;
+      for (const [k, ts] of Object.entries(meta)) if (ts > (o.m[k] || 0)) { const e = [k, val(k), ts]; l.push(e); n += JSON.stringify(e).length; if (n > 150000) { await this.send(c, { t: 'set', e: l }); l = []; n = 0; } }
+      if (l.length) await this.send(c, { t: 'set', e: l });
+    } else if (o.t === 'set') {
+      const l = o.e.filter(([k, v, ts]) => KEY.test(k) && (v === null || typeof v === 'object') && typeof ts === 'number' && ts > (meta[k] || 0));
+      l.forEach(([k, v, ts]) => apply(k, v, ts)); if (l.length) { await keep(l); refresh(); }
+    }
+  },
+  push(l) { for (const c of new Set(this.conns.values())) if (c.ready) this.send(c, { t: 'set', e: l }); }
+};
+const val = k => { if (k[0] !== 'r') return docs[k] || null; const [id, n] = k.split('|'); return docs[id]?.res[n] || null; };
+const linkText = () => { const n = Link.count(); return n ? `Conectado con ${n} ${n === 1 ? 'equipo' : 'equipos'}. Los cambios pasan al instante.` : Link.state === 'net' ? 'Sin conexión para buscar otros equipos. Se reintenta solo.' : 'Buscando tus otros equipos. Deben tener la app abierta y con internet.'; };
+async function setLink(code) { await conf.set('link', code || null); await Link.start(code); }
+
+/* Ofrecer guardar o compartir un archivo: en el celular abre el menú del sistema (LocalSend, WhatsApp, imprimir…) */
+const MIME = { pdf: 'application/pdf', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', json: 'application/json' };
+async function save(filename, data) {
+  filename = filename.replace(/[\\/:*?"<>|]+/g, '-'); const type = MIME[filename.split('.').pop()], f = new File([data], filename, { type });
+  if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = filename; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); toast('Archivo descargado: ' + filename);
+}
+
+/* ================= Utilidades de interfaz ================= */
+let toastT;
+function toast(s, undo) {
+  const t = $('#toast'); t.textContent = s; t.hidden = false;
+  if (undo) { const b = document.createElement('button'); b.textContent = 'Deshacer'; b.onclick = () => { t.hidden = true; undo(); }; t.append(b); }
+  clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, undo ? 8000 : 3500);
+}
+function ask(msg, ok, alt) {
+  return new Promise(res => {
+    const d = document.createElement('dialog'); d.style.maxWidth = '440px';
+    d.innerHTML = `<p>${h(msg)}</p><div class="row"><button class="pri" value="1">${h(ok)}</button><button value="">${h(alt || 'Cancelar')}</button></div>`;
+    document.body.append(d); d.onclick = e => { if (e.target.tagName === 'BUTTON') d.close(e.target.value); };
+    d.onclose = () => { d.remove(); res(!!d.returnValue); }; d.showModal();
+  });
+}
+const ai = null;
+const bubbles = (lab, on, key, act, d = '') => `<span class="bb">${lab.map((x, i) => [L[i], x]).map(([c, x]) => `<button type="button" data-a="${act}" data-v="${c}" ${d} aria-label="Opción ${x}" aria-pressed="${on.includes(c)}" class="${on.includes(c) ? 'on' : ''} ${key.includes(c) ? 'key' : ''}">${x}</button>`).join('')}</span>`;
+const show = (k, i) => [...k].map(c => i.lab[L.indexOf(c)] ?? '?').join(' o ');
+const secHead = (t, i) => i.first && t.items?.length > 1 ? `<h2 class="sec">${h(i.it.title || OMR.TYPES[i.it.type].name)}</h2>` : '';
+const courseSel = (t, cid, all) => `<label>Curso<select id="cursoSel" data-c="curso">${all ? opt('', 'Todos los cursos', cid || '') : ''}${t.courses.map(i => C(i)).filter(Boolean).map(c => opt(c.id, c.name, cid)).join('')}</select></label>`;
+
+/* Logo: se guarda una sola vez, reducido, aunque lo usen muchas pruebas */
+const logoOf = id => { const g = id && get('g-' + id); return g && /^[A-Za-z0-9+/=]+$/.test(g.d) && g.w > 0 && g.h > 0 ? g : null; };
+async function loadImg(src) { const i = new Image(); i.src = src; await i.decode(); return i; }
+async function logoEl(id) { const g = logoOf(id); if (!g) return null; try { return { ...g, el: await loadImg('data:image/jpeg;base64,' + g.d) }; } catch { return null; } }
+async function addLogo(file) {
+  const u = URL.createObjectURL(file);
+  try {
+    const i = await loadImg(u), W = i.naturalWidth || 300, H = i.naturalHeight || 300, k = Math.min(1, 480 / W, 320 / H), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(W * k)); c.height = Math.max(1, Math.round(H * k));
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.imageSmoothingQuality = 'high'; x.drawImage(i, 0, 0, c.width, c.height);
+    const d = c.toDataURL('image/jpeg', .9).split(',')[1]; let n = 5381; for (let j = 0; j < d.length; j++) n = (n * 33 ^ d.charCodeAt(j)) >>> 0;
+    const id = n.toString(36) + d.length.toString(36); if (!get('g-' + id)) put('g-' + id, { d, w: c.width, h: c.height }); return id;
+  } finally { URL.revokeObjectURL(u); }
+}
+const logoBox = id => { const g = logoOf(id); return `${g ? `<img alt="Logo del establecimiento" src="data:image/jpeg;base64,${g.d}">` : ''}<label class="btn" for="logoF">${g ? 'Cambiar logo' : 'Agregar logo'}</label>${g ? '<button type="button" class="lnk" data-a="noLogo">Quitar logo</button>' : ''}`; };
+
+/* ================= Pantallas ================= */
+let cur = {}, selCourse = '', selForm = 0;
+const cidOf = t => t.courses.includes(selCourse) && C(selCourse) ? selCourse : t.courses.find(i => C(i)) || '';
+function route() { const p = (location.hash.slice(1) || 'pruebas').split('-'); return { v: p[0], id: p[1], tab: p[2] }; }
+function render() {
+  const r = route(); if (stream && !(r.v === 'p' && r.tab === 'escanear')) stopCam();
+  cur = r;
+  const nav = r.v === 'p' ? 'pruebas' : r.v === 'c' ? 'cursos' : r.v;
+  document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.n === nav));
+  let html;
+  if (r.v === 'p' && T(r.id)) html = vTest(T(r.id), r.tab || 'escanear');
+  else if (r.v === 'c' && C(r.id)) html = vCourse(C(r.id));
+  else if (r.v === 'cursos') html = vCourses();
+  else if (r.v === 'datos') html = vData();
+  else html = vHome();
+  main.innerHTML = `<div class="wrap">${html}</div>`;
+  if (r.v === 'p' && r.tab === 'hojas') peek(T(r.id));
+  if (r.v === 'p' && (!r.tab || r.tab === 'escanear')) drawScans();
+  const pk = $('#peek'); if (pk) { const t = { ...blank(), title: 'Mi primera prueba', nQ: 30, nOpt: 4, items: undefined, code: 1234 }, k = [1, 3, 0, 2, 1, 1, 3, 2, 0, 2, 3, 0]; pk.width = 918; pk.height = 1188; OMR.paint(pk.getContext('2d'), OMR.sheetOps(t, { mark: (r, i) => r.kind === 'q' && k[(r.i * 5) % 12] === i }), 1.5); }
+  sync(); if (r.v === 'datos') drawQr();
+}
+function vHome() {
+  const ts = tests();
+  if (!ts.length) return `<div class="hero"><div><h1>Corrige con el celular en segundos</h1><ol class="st"><li>Agrega tu curso y crea una prueba.</li><li>Imprime las hojas de respuesta.</li><li>Escanea y revisa las notas.</li></ol><div class="row"><button class="pri" data-a="newTest">Crear una prueba</button><button data-a="demo">Ver un ejemplo</button></div></div><div class="peek"><canvas id="peek" class="sheet"></canvas></div></div>`;
+  return `<div class="row sp"><h1>Pruebas</h1><button class="pri" data-a="newTest">Crear una prueba</button></div>
+  <ul class="list">${ts.map(t => {
+    const cs = t.courses.map(C).filter(Boolean), tot = cs.reduce((a, c) => a + c.students.length, 0), rs = cs.flatMap(c => results(t, c.id));
+    const ns = rs.map(r => OMR.grade(t, r).nota).filter(x => x != null), hasKey = t.keys.some(k => k.some(Boolean));
+    return `<li><a class="item" href="#p-${t.id}-${hasKey ? (rs.length ? 'resultados' : 'escanear') : 'pauta'}"><div><b>${h(t.title)}</b><br><span class="s">${h([t.subject, cs.map(c => c.name).join(', '), t.date.split('-').reverse().join('-')].filter(Boolean).join(' · '))}<br>${hasKey ? `${rs.length} de ${tot} corregidas` : 'Falta la pauta'}</span></div>${ns.length ? `<span class="big" title="Promedio">${nf(ns.reduce((a, b) => a + b) / ns.length)}</span>` : ''}</a></li>`;
+  }).join('')}</ul>${T('ejemploprueba') ? '' : '<p style="margin-top:18px"><button data-a="demo">Ver una prueba de ejemplo</button></p>'}`;
+}
+const TABS = [['escanear', 'Escanear'], ['resultados', 'Resultados'], ['analisis', 'Análisis'], ['pauta', 'Pauta'], ['hojas', 'Hojas'], ['ajustes', 'Ajustes']];
+function vTest(t, tab) {
+  return `<h1>${h(t.title)}</h1><p class="s">${h([t.subject, `${t.nQ} preguntas`, t.dev.length ? `${t.dev.length} de desarrollo` : ''].filter(Boolean).join(' · '))}</p>
+  <div class="tabs">${TABS.map(([k, n]) => `<a href="#p-${t.id}-${k}" class="${k === tab ? 'on' : ''}">${n}</a>`).join('')}</div>` + ({ escanear: vScan, resultados: vRes, analisis: vAn, pauta: vKey, hojas: vSheets, ajustes: vCfg }[tab] || vScan)(t);
+}
+
+/* ---------- escanear ---------- */
+function vScan(t) {
+  const k = t.keys.some(k => k.some(Boolean));
+  return `${k ? '' : `<div class="box"><b>Falta la pauta.</b> <a href="#p-${t.id}-pauta">Ingrésala</a> o rellena una hoja con las respuestas correctas y escanéala como pauta.</div><br>`}
+  ${t.courses.some(C) ? '' : `<div class="box">Esta prueba no tiene curso. <a href="#p-${t.id}-ajustes">Asígnale uno en Ajustes</a>.</div><br>`}
+  <div class="grid g2">${t.courses.some(C) ? courseSel(t, cidOf(t)) : ''}<label>Guardar como<select id="modo"><option value="alumno">Respuestas de estudiantes</option><option value="pauta">Pauta de corrección</option></select></label></div>
+  <div class="row" style="margin-top:14px"><button class="pri" data-a="cam" id="camBtn">Escanear en vivo</button><label class="btn" for="foto">Sacar una foto</label><input type="file" id="foto" accept="image/*" capture="environment" hidden><label class="btn" for="fotos">Subir fotos</label><input type="file" id="fotos" accept="image/*" multiple hidden></div>
+  <p class="s" style="margin-top:10px">Deben verse los cuatro cuadros negros de las esquinas. Las hojas con nombre impreso se asignan solas, aunque sean de otro curso de esta prueba.</p>
+  <div id="camBox"></div><p id="prog" role="status"></p><div id="scans"></div>`;
+}
+let stream = null, loop = 0, scans = [], last = '', lastSig = '';
+const work = document.createElement('canvas');
+const beep = () => { try { navigator.vibrate?.(60); } catch {} };
+async function startCam() {
+  const b = $('#camBtn');
+  try {
+    if (!navigator.mediaDevices) throw 0;
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } });
+  } catch { b.hidden = true; return toast('La cámara en vivo no está disponible aquí. Usa «Sacar una foto».'); }
+  if (!$('#camBox')) return stopCam();
+  b.textContent = 'Detener cámara';
+  $('#camBox').innerHTML = '<div class="cam"><video playsinline muted autoplay></video><div class="hint" role="status">Encuadra la hoja completa</div></div>';
+  const v = $('.cam video'); v.srcObject = stream; v.play().catch(() => {}); last = ''; lastSig = '';
+  const step = () => {
+    if (!stream) return;
+    if (v.videoWidth) {
+      const r = scan(v, v.videoWidth, v.videoHeight), hint = $('.cam .hint');
+      if (r.err) { last = ''; hint.textContent = msgErr(r); }
+      else {
+        const sig = [r.code.test, r.code.course, r.num, r.form, r.ans, r.dev].join('|');
+        if (sig === lastSig) hint.textContent = 'Lista. Pasa a la siguiente hoja';
+        else if (sig === last) { lastSig = sig; const c = accept(r); hint.textContent = c.msg; $('.cam').classList.add('hit'); setTimeout(() => $('.cam')?.classList.remove('hit'), 600); beep(); }
+        else { last = sig; hint.textContent = 'Leyendo, no la muevas…'; }
+      }
+    }
+    loop = setTimeout(step, 90);
+  };
+  step();
+}
+function stopCam() { clearTimeout(loop); stream?.getTracks().forEach(t => t.stop()); stream = null; const b = $('#camBox'); if (b) b.innerHTML = ''; const c = $('#camBtn'); if (c) c.textContent = 'Escanear en vivo'; }
+const msgErr = r => ({ marks: r.found ? `Se ven ${Math.min(3, r.found)} de 4 esquinas. Encuadra la hoja completa` : 'Encuadra la hoja completa', code: 'Acércate un poco y evita sombras o reflejos', unknown: 'Esta hoja es de una prueba que no está en tu lista', layout: 'Esta hoja se imprimió antes de cambiar la prueba en Ajustes' })[r.err];
+function scan(src, w, ht) {
+  const k = Math.min(1, 2000 / Math.max(w, ht)); w = Math.round(w * k); ht = Math.round(ht * k);
+  work.width = w; work.height = ht;
+  const x = work.getContext('2d', { willReadFrequently: true }); x.drawImage(src, 0, 0, w, ht);
+  const d = x.getImageData(0, 0, w, ht).data, me = T(cur.id);
+  const r = OMR.read(OMR.toGray(d, w, ht), w, ht, c => me?.code === c.test ? me : tests().find(t => t.code === c.test));
+  r.px = { d, w, h: ht }; return r;
+}
+async function files(list) {
+  const p = $('#prog'); let i = 0, okN = 0;
+  for (const f of [...list]) {
+    i++; if (p.isConnected) p.textContent = `Leyendo foto ${i} de ${list.length}…`;
+    await new Promise(r => setTimeout(r, 20));
+    let r, bmp;
+    try { bmp = await createImageBitmap(f, { imageOrientation: 'from-image' }); r = scan(bmp, bmp.width, bmp.height); bmp.close(); } catch { r = { err: 'file' }; }
+    if (r.err) scans.unshift({ id: uid(), err: (r.err === 'file' ? 'No se pudo abrir la imagen' : msgErr(r)) + `. (${f.name})`, tid: cur.id }); else { accept(r); okN++; }
+    drawScans();
+  }
+  if (p.isConnected) p.textContent = `${okN} de ${list.length} ${list.length === 1 ? 'foto leída' : 'fotos leídas'}.`;
+}
+/* Decide qué hacer con una hoja leída. Nunca pisa en silencio la hoja de otro estudiante. */
+function accept(r) {
+  const t = r.test, s = { id: uid(), tid: t.id, n: r.num, r: { n: r.num, f: r.form, a: r.ans, d: r.dev, dub: r.dub, ts: Date.now() } };
+  if ($('#modo')?.value === 'pauta') {
+    const t2 = clone(t), k = [...r.ans].map(c => c === '-' || c === '*' ? '' : c);
+    const old = clone(t); t2.keys[r.form] = k; put('t-' + t.id, t2);
+    const miss = k.filter(x => !x).length;
+    s.key = `Pauta guardada${t.forms > 1 ? ' para la forma ' + L[r.form] : ''}.${miss ? ` Quedaron ${miss} preguntas sin respuesta: revísalas en Pauta.` : ''}`;
+    scans.unshift(s); drawScans(); toast('Pauta guardada', () => { put('t-' + t.id, old); scans = scans.filter(x => x !== s); drawScans(); }); return { msg: 'Pauta guardada' };
+  }
+  const own = r.code.course && t.courses.map(C).find(c => c?.code === r.code.course);
+  s.c = own ? own.id : r.code.course ? '' : cidOf(t);
+  const m = OMR.rectify(r.px.d, r.px.w, r.px.h, r.H, 1.6), cv = document.createElement('canvas'); cv.width = m.w; cv.height = m.h;
+  cv.getContext('2d').putImageData(new ImageData(m.data, m.w, m.h), 0, 0); s.img = cv;
+  const st = s.c && C(s.c).students.find(x => x.n === s.n), old = st && results(t, s.c).find(x => x.n === s.n);
+  if (!st) s.st = 'who'; else if (old && (old.a !== s.r.a || old.f !== s.r.f)) s.st = 'dup'; else store(s);
+  if (t.forms > 1 && !r.formOk) s.form = true;
+  scans.unshift(s); scans.slice(25).forEach(x => delete x.img); drawScans();
+  const g = OMR.grade(t, s.r);
+  return { msg: s.st === 'who' ? 'Leída. Falta indicar de quién es' : s.st === 'dup' ? `N° ${s.n} ya tenía otra hoja. Revisa abajo` : `${st.name}: ${g.nota == null || g.noKey === t.nQ ? 'guardada' : nf(g.nota)}` };
+}
+function store(s) {
+  const t = T(s.tid), old = results(t, s.c).find(x => x.n === s.n);
+  s.r.n = s.n; s.r.d = t.dev.map((_, i) => s.r.d?.[i] ?? old?.d?.[i] ?? null); s.st = 'ok'; putRes(t, s.c, s.n, clone(s.r));
+}
+function drawScans() {
+  const box = $('#scans'); if (!box) return;
+  box.innerHTML = scans.length ? `<h2>Hojas de esta sesión</h2>` + scans.slice(0, 40).map(s => {
+    const t = T(s.tid); if (!t) return '';
+    if (s.err) return `<div class="card al">${h(s.err)}</div>`;
+    if (s.key) return `<div class="card">${h(s.key)}</div>`;
+    const c = C(s.c), st = c?.students.find(x => x.n === s.n), g = OMR.grade(t, s.r), D = `data-s="${s.id}"`;
+    const sel = `<div class="grid g2">${t.courses.length > 1 ? `<label>Curso<select data-c="sc" ${D} id="sc${s.id}"><option value="">Elige</option>${t.courses.map(C).filter(Boolean).map(x => opt(x.id, x.name, s.c)).join('')}</select></label>` : ''}<label>Estudiante<select data-c="sn" ${D} id="sn${s.id}"><option value="">Elige</option>${(c?.students || []).map(x => `<option value="${x.n}">${x.n}. ${h(x.name)}</option>`).join('')}</select></label></div>`;
+    return `<div class="card ${s.st !== 'ok' ? 'al' : ''}"><div class="row sp"><div><b>${st && s.st !== 'who' ? h(st.n + '. ' + st.name) : 'Hoja sin estudiante'}</b><br><span class="s">${h([c?.name, t.id !== cur.id ? t.title : '', t.forms > 1 ? 'Forma ' + L[s.r.f] : '', `${g.good} buenas, ${g.bad} malas, ${g.om} omitidas`].filter(Boolean).join(' · '))}${g.pend ? '<br>Falta puntaje de desarrollo' : ''}</span></div><span class="big ${g.nota < t.pass ? 'low' : ''}">${g.noKey === t.nQ ? '' : nf(g.nota)}</span></div>
+    ${s.st === 'who' ? `<p>${s.n ? `El N° ${s.n} no está en la lista.` : 'No se leyó el número de lista.'} ¿De quién es?</p><canvas class="crop" data-img="${s.id}" data-r="head"></canvas>${sel}` : ''}
+    ${s.st === 'dup' ? `<p>Este estudiante ya tiene una hoja con otras respuestas.</p><canvas class="crop" data-img="${s.id}" data-r="head"></canvas><div class="row"><button data-a="repl" ${D}>Reemplazar la anterior</button></div>O asígnala a otra persona:${sel}` : ''}
+    ${s.form ? `<p>No se leyó bien la forma.</p><div class="bb">${[...L.slice(0, t.forms)].map((x, i) => `<button data-a="sform" ${D} data-v="${i}" class="${s.r.f === i ? 'on' : ''}">${x}</button>`).join('')}</div>` : ''}
+    ${s.r.dub.map(q => `<div class="dub" style="padding:8px;border-radius:8px;margin-top:8px"><b>Pregunta ${q + 1}: revisa la marca</b><canvas class="crop" data-img="${s.id}" data-r="${q}"></canvas><div class="row">${bubbles(OMR.qinfo(t)[q].lab, s.r.a[q], '', 'fix', `${D} data-q="${q}"`)}<button data-a="fix" data-v="-" ${D} data-q="${q}" class="${s.r.a[q] === '-' ? 'pri' : ''}">Omitida</button><button data-a="fix" data-v="*" ${D} data-q="${q}" class="${s.r.a[q] === '*' ? 'pri' : ''}">Doble</button></div></div>`).join('')}
+    <div class="row"><button class="lnk" data-a="disc" ${D}>Descartar esta hoja</button></div></div>`;
+  }).join('') : '';
+  box.querySelectorAll('canvas[data-img]').forEach(c => {
+    const s = scans.find(x => x.id === c.dataset.img); if (!s?.img) return c.remove();
+    let a = [30, 28, 552, 92];
+    if (c.dataset.r !== 'head') { const r = OMR.layout(T(s.tid)).rows.find(r => r.kind === 'q' && r.i === +c.dataset.r), b = r.b; a = [b[0][0] - 34, b[0][1] - 11, b.at(-1)[0] - b[0][0] + 48, 22]; }
+    const k = 1.6, z = c.dataset.r === 'head' ? 1.6 : 3; c.width = a[2] * z; c.height = a[3] * z;
+    c.getContext('2d').drawImage(s.img, a[0] * k, a[1] * k, a[2] * k, a[3] * k, 0, 0, c.width, c.height);
+  });
+}
+
+/* ---------- resultados ---------- */
+const rowsOf = (t, cid) => (cid ? [cid] : t.courses).map(C).filter(Boolean).flatMap(c => {
+  const rs = results(t, c.id); return c.students.map(s => { const r = rs.find(x => x.n === s.n); return { c, s, r, g: r && OMR.grade(t, r) }; });
+});
+let sort = 'n', find = '';
+function vRes(t) {
+  if (!t.courses.some(C)) return `<p>Asigna un curso en <a href="#p-${t.id}-ajustes">Ajustes</a>.</p>`;
+  const cid = selCourse === '*' ? '' : cidOf(t), rows = rowsOf(t, cid), done = rows.filter(x => x.r), ns = done.map(x => x.g.nota).filter(x => x != null);
+  const av = ns.length ? ns.reduce((a, b) => a + b) / ns.length : null, ap = ns.filter(x => x >= t.pass).length;
+  const bins = [1, 2, 3, 4, 5, 6].map(b => ns.filter(x => x >= b && (x < b + 1 || b === 6)).length), mx = Math.max(1, ...bins);
+  const o = rows.slice().sort((a, b) => sort === 'nota' ? (b.g?.nota ?? -1) - (a.g?.nota ?? -1) : sort === 'name' ? a.s.name.localeCompare(b.s.name, 'es') : 0);
+  return `<div class="grid g2">${courseSel(t, cid, t.courses.length > 1)}<label>Ordenar por<select id="orden" data-c="orden">${opt('n', 'Número de lista', sort)}${opt('name', 'Nombre', sort)}${opt('nota', 'Nota', sort)}</select></label></div>
+  ${ns.length ? `<div class="grid g2" style="margin:18px 0"><div class="box"><div class="grid"><div><span class="big">${nf(av)}</span><br>promedio</div><div><span class="big">${pc(ap / ns.length)}</span><br>aprobados (${ap} de ${ns.length})</div><div><span class="big">${nf(Math.min(...ns))} a ${nf(Math.max(...ns))}</span><br>mínima y máxima</div></div></div>${t.nmin === 1 && t.nmax === 7 ? `<div><div class="hist">${bins.map((b, i) => `<div class="${i + 1 >= t.pass ? 'p' : ''}">${b}<i style="height:${b / mx * 100}%"></i>${i === 5 ? '6 a 7' : `${i + 1},0–${i + 1},9`}</div>`).join('')}</div><p class="s">Estudiantes por tramo de nota</p></div>` : ''}</div>` : '<p style="margin-top:16px">Aún no hay hojas corregidas en este curso.</p>'}
+  <div class="row"><button data-a="xls">Exportar a Excel</button><button data-a="rep">Informes individuales en PDF</button>${t.dev.some(d => d.max) ? '<button data-a="devq">Anotar puntajes de desarrollo</button>' : ''}</div>
+  <p class="s" style="margin-top:12px">${done.length} de ${rows.length} corregidas. Toca un nombre para ver o cambiar sus respuestas.</p>
+  <table><thead><tr><th class="n">N°</th><th>Estudiante</th><th class="n">B / M / O</th><th class="n">Puntaje</th><th class="n">Nota</th></tr></thead><tbody>${o.map(x => `<tr data-a="open" data-k="${x.c.id}" data-n="${x.s.n}" tabindex="0"><td class="n">${x.s.n}</td><td>${h(x.s.name)}${cid ? '' : `<br><span class="s">${h(x.c.name)}</span>`}${x.r?.dub?.length ? ' <span class="tag">Revisar</span>' : ''}${x.g?.pend ? ' <span class="tag">Falta desarrollo</span>' : ''}</td>${x.r ? `<td class="n">${x.g.good} / ${x.g.bad} / ${x.g.om}</td><td class="n">${pt(x.g.p)} de ${pt(x.g.max)}</td><td class="n ${x.g.nota < t.pass ? 'low' : ''}"><b>${nf(x.g.nota)}</b></td>` : '<td class="n" colspan="3"><span class="s">Sin hoja</span></td>'}</tr>`).join('')}</tbody></table>`;
+}
+let ed = null;
+function openRes(cid, n) {
+  const t = T(cur.id), r = results(t, cid).find(x => x.n === n);
+  ed = { cid, n, r: r ? clone(r) : { n, f: 0, a: '-'.repeat(t.nQ), d: t.dev.map(() => null), dub: [], ts: Date.now() }, isNew: !r }; drawEd(); if (!dlg.open) dlg.showModal();
+}
+function drawEd() {
+  const t = T(cur.id), { r } = ed, s = C(ed.cid).students.find(x => x.n === ed.n), g = OMR.grade(t, r), k = t.keys[r.f] || [], y = dlg.scrollTop, Q = OMR.qinfo(t);
+  dlg.innerHTML = `<div class="row sp"><div><h2 style="margin:0">${h(s.name)}</h2><span class="s">${pt(g.p)} de ${pt(g.max)} puntos (${pc(g.pct)})</span></div><span class="big ${g.nota < t.pass ? 'low' : ''}">${nf(g.nota)}</span></div>
+  ${Object.keys(g.tags).length ? `<div class="grid" style="margin:14px 0">${Object.entries(g.tags).map(([n, v]) => `<div class="s">${h(n)}: ${pc(v[0] / v[1])}<div class="bar"><i style="width:${v[0] / v[1] * 100}%"></i></div></div>`).join('')}</div>` : ''}
+  ${t.forms > 1 ? `<div class="row" style="margin:10px 0"><b>Forma</b><span class="bb">${[...L.slice(0, t.forms)].map((x, i) => `<button data-a="edf" data-v="${i}" class="${i === r.f ? 'on' : ''}">${x}</button>`).join('')}</span></div>` : ''}
+  ${t.dev.map((d, i) => !d.max ? '' : `<div class="box" style="margin-top:12px"><h3>${h(d.name || 'Desarrollo ' + (i + 1))}</h3><div class="row"><label>Puntaje (máximo ${pt(d.max)})<input id="dev${i}" type="number" inputmode="decimal" min="0" max="${d.max}" step="0.5" value="${r.d[i] ?? ''}" data-c="edd" data-i="${i}"></label>${ai ? `<label class="btn" for="aif${i}">Sugerir puntaje con IA</label><input type="file" id="aif${i}" accept="image/*" data-c="ai" data-i="${i}" hidden>` : ''}</div><div id="air${i}" role="status"></div></div>`).join('')}
+  <p class="s" style="margin-top:14px">Borde verde: respuesta correcta. Toca otra burbuja para cambiar la respuesta, o la marcada para dejarla omitida.</p>
+  <div class="qs">${[...Array(t.nQ).keys()].map(q => `${secHead(t, Q[q])}<div class="q ${g.st[q] === 'no' || g.st[q] === 'om' ? 'no' : ''} ${r.dub.includes(q) ? 'dub' : ''}"><b>${q + 1}</b><div>${bubbles(Q[q].lab, r.a[q], k[q] || '', 'eda', `data-q="${q}"`)}${r.a[q] === '*' ? '<span class="s"> Doble</span>' : k[q] === '*' ? '<span class="s"> Anulada</span>' : ''}</div></div>`).join('')}</div>
+  <div class="row" style="margin-top:16px"><button class="pri" data-a="eds">Guardar</button><button data-a="edx">Cerrar sin guardar</button>${ed.isNew ? '' : '<button class="lnk" data-a="edel">Borrar hoja</button>'}</div>`;
+  dlg.scrollTop = y;
+}
+/* ---------- análisis ---------- */
+function analysis(t, cid, f) {
+  const rs = rowsOf(t, cid).filter(x => x.r && x.r.f === f), srt = rs.slice().sort((a, b) => b.g.pct - a.g.pct), k = Math.round(rs.length * .27), Q = OMR.qinfo(t);
+  const ok = (l, q) => l.filter(x => x.g.st[q] === 'ok').length / l.length;
+  return { rs, it: [...Array(t.nQ).keys()].map(q => ({ q, key: t.keys[f]?.[q] || '', p: rs.length ? ok(rs, q) : 0, disc: rs.length >= 10 ? ok(srt.slice(0, k), q) - ok(srt.slice(-k), q) : null, i: Q[q], dist: [...L.slice(0, Q[q].lab.length), '*', '-'].map(c => [c, rs.filter(x => (x.r.a[q] || '-') === c).length]) })) };
+}
+function vAn(t) {
+  if (!t.courses.some(C)) return '<p>Asigna un curso en Ajustes.</p>';
+  const cid = selCourse === '*' ? '' : cidOf(t), f = Math.min(selForm, t.forms - 1), { rs, it } = analysis(t, cid, f);
+  const tg = {}; rowsOf(t, cid).forEach(x => x.g && Object.entries(x.g.tags).forEach(([n, v]) => { const z = tg[n] ??= [0, 0]; z[0] += v[0]; z[1] += v[1]; }));
+  const act = it.filter(x => x.key && x.key !== '*'), worst = act.filter(x => x.p < .7).sort((a, b) => a.p - b.p).slice(0, 5);
+  return `<div class="grid g2">${courseSel(t, cid, t.courses.length > 1)}${t.forms > 1 ? `<label>Forma<select id="formaSel" data-c="forma">${[...Array(t.forms).keys()].map(i => opt(i, 'Forma ' + L[i], f)).join('')}</select></label>` : ''}</div>
+  ${!rs.length ? '<p style="margin-top:16px">Cuando corrijas hojas, aquí verás qué preguntas costaron más.</p>' : `
+  <div class="box" style="margin-top:18px"><h3>Preguntas para volver a enseñar</h3>${worst.map(x => `<div style="margin-top:8px">Pregunta ${x.q + 1}${t.tags[x.q] ? ', ' + h(t.tags[x.q]) : ''}: <b>${pc(x.p)}</b> de logro<div class="bar"><i style="width:${x.p * 100}%"></i></div></div>`).join('') || 'Todas las preguntas superan el 70 % de logro.'}</div>
+  ${Object.keys(tg).length ? `<h2>Logro por habilidad</h2>${Object.entries(tg).sort((a, b) => a[1][0] / a[1][1] - b[1][0] / b[1][1]).map(([n, v]) => `<div style="margin-top:8px">${h(n)}: <b>${pc(v[0] / v[1])}</b><div class="bar"><i style="width:${v[0] / v[1] * 100}%"></i></div></div>`).join('')}` : ''}
+  <h2>Todas las preguntas</h2><p class="s">${rs.length} hojas. ${rs.length >= 10 ? 'La discriminación compara al 27 % con mejor puntaje y al 27 % con peor puntaje: bajo 0,20 conviene revisar la pregunta.' : 'La discriminación aparece desde 10 hojas.'}</p>
+  <div class="scroll"><table><thead><tr><th class="n">N°</th><th>Clave</th><th class="n">Logro</th><th class="n">Discr.</th><th>Respuestas marcadas</th></tr></thead><tbody>${it.map(x => `<tr><td class="n">${x.q + 1}</td><td>${x.key === '*' ? 'Anulada' : h(show(x.key, x.i)) || '–'}</td><td class="n ${x.p < .4 && x.key ? 'low' : ''}">${x.key === '*' ? '–' : pc(x.p)}</td><td class="n ${x.disc != null && x.disc < .2 ? 'low' : ''}">${x.key === '*' ? '–' : nf(x.disc, 2)}</td><td>${x.dist.filter(d => d[1] || (d[0] !== '*' && d[0] !== '-')).map(([c, n]) => { const s = `${c === '*' ? 'Doble' : c === '-' ? 'Omitida' : show(c, x.i)}: ${n}`; return `<span class="ds">${x.key.includes(c) && x.key !== '*' ? `<b>${s}</b>` : s}</span>`; }).join(' ')}</td></tr>`).join('')}</tbody></table></div>`}`;
+}
+
+/* ---------- pauta ---------- */
+function vKey(t) {
+  const f = Math.min(selForm, t.forms - 1), k = t.keys[f] || [], miss = [...Array(t.nQ).keys()].filter(q => !k[q]).length, Q = OMR.qinfo(t);
+  return `${t.forms > 1 ? `<div class="grid g2"><label>Forma<select id="formaSel" data-c="forma">${[...Array(t.forms).keys()].map(i => opt(i, 'Forma ' + L[i], f)).join('')}</select></label></div><br>` : ''}
+  <div class="grid g2"><label>Pegar claves en orden<input id="pega" placeholder="${t.items?.length > 1 ? 'Ejemplo: ABCD VFVF 3124' : 'ABCDDACB…'}" autocapitalize="characters" autocomplete="off"></label><label>Habilidades por tramo<input id="tramo" placeholder="1-5 Localizar; 6-12 Interpretar"></label></div>
+  <div class="row" style="margin-top:12px"><button data-a="bulk">Aplicar</button><a class="btn" href="#p-${t.id}-escanear">Escanear la pauta</a></div>
+  <p style="margin-top:14px" id="miss">${miss ? `Faltan ${miss} respuestas.` : 'Pauta completa.'}</p><p class="s">Puedes marcar más de una alternativa si ambas son válidas. Una pregunta anulada no suma ni resta. Los puntos y habilidades son iguales para todas las formas.</p>
+  <datalist id="hab">${[...new Set(t.tags.filter(Boolean))].map(x => `<option value="${h(x)}">`).join('')}</datalist>
+  ${[...Array(t.nQ).keys()].map(q => `${secHead(t, Q[q])}<div class="q"><b>${q + 1}</b><div class="row" style="gap:6px">${bubbles(Q[q].lab, k[q] || '', '', 'key', `data-q="${q}"`)}<button class="lnk" style="font-size:14px" data-a="anul" data-q="${q}" aria-pressed="${k[q] === '*'}">${k[q] === '*' ? 'Anulada: reactivar' : 'Anular'}</button></div><div class="ex"><input id="p${q}" data-c="pts" data-q="${q}" type="number" inputmode="decimal" min="0" step="0.5" value="${t.pts[q] ?? 1}" aria-label="Puntos de la pregunta ${q + 1}"><input id="g${q}" data-c="tag" data-q="${q}" list="hab" value="${h(t.tags[q] || '')}" placeholder="Habilidad" aria-label="Habilidad de la pregunta ${q + 1}"></div></div>`).join('')}`;
+}
+
+/* ---------- hojas ---------- */
+function vSheets(t) {
+  const c = C(cidOf(t));
+  return `<div class="grid g2" style="align-items:start"><div>${c ? courseSel(t, c.id) : ''}
+  ${c ? `<h2>Con el nombre de cada estudiante</h2><p>${c.students.length} hojas de ${h(c.name)}. Al escanearlas se asignan solas.</p>${t.forms > 1 ? '<label class="ck"><input type="checkbox" id="altF" checked> Repartir las formas de manera alternada</label>' : ''}<button class="pri" data-a="pdfN" ${c.students.length ? '' : 'disabled'}>Descargar PDF del curso</button>` : `<p>Asigna un curso en <a href="#p-${t.id}-ajustes">Ajustes</a> para imprimir hojas con nombre.</p>`}
+  <h2>En blanco</h2><p>El estudiante escribe su nombre y rellena su número de lista. Imprime una y fotocopia.</p><button data-a="pdfB">Descargar hoja en blanco</button>
+  <h2>Al imprimir</h2><ul class="st">${OMR.sheetPages(t).length > 1 ? `<li>Cada estudiante usa ${OMR.sheetPages(t).length} páginas. Escanea solo la primera, la que tiene los cuadros negros.</li>` : ''}<li>Papel carta, en tamaño real o ajustado a la página.</li><li>Revisa que salgan completos los cuatro cuadros de las esquinas.</li><li>Lápiz grafito oscuro o pasta azul o negra. El rojo casi no se lee.</li></ul></div>
+  <div id="sheets" aria-label="Vista previa de la hoja"></div></div>`;
+}
+async function peek(t) { const box = $('#sheets'); if (!box || !t) return; const logo = await logoEl(t.logo); const k = C(cidOf(t)), s = k?.students[0]; OMR.sheetPages(t, s ? { logo, n: s.n, name: s.name, course: k.name, courseCode: k.code } : { logo }).forEach(o => { const c = document.createElement('canvas'); c.className = 'sheet'; c.style.marginBottom = '12px'; c.width = 1224; c.height = 1584; OMR.paint(c.getContext('2d'), o, 2); box.append(c); }); }
+
+/* ---------- ajustes / nueva prueba ---------- */
+const blank = () => ({ title: '', subject: '', date: today(), courses: [], prof: '', cole: '', instr: '', items: [{ id: uid(), type: 'alt', n: 30, opt: 4 }], nQ: 30, nOpt: 5, forms: 1, keys: [[]], pts: [], tags: [], pen: 0, dev: [], exig: 60, nmin: 1, nmax: 7, pass: 4 });
+let draft = null;
+function form(t, isNew) {
+  const cs = courses(), used = !isNew && t.courses.some(c => results(t, c).length);
+  return `<form id="cfg" data-new="${isNew ? 1 : ''}"><div class="grid g2"><label>Nombre de la prueba<input id="f_title" required maxlength="80" value="${h(t.title)}"></label><label>Asignatura<input id="f_subject" maxlength="40" value="${h(t.subject)}"></label><label>Nombre del profesor o profesora<input id="f_prof" maxlength="50" value="${h(t.prof)}"></label><label>Establecimiento<input id="f_cole" maxlength="60" value="${h(t.cole)}"></label><label>Fecha<input id="f_date" type="date" value="${h(t.date)}"></label></div>
+  <h2>Logo del establecimiento</h2><p class="s">Se imprime arriba a la izquierda. Sirve una imagen PNG o JPG, ojalá con fondo blanco.</p><input type="hidden" id="f_logo" value="${h(t.logo)}"><input type="file" id="logoF" accept="image/*" data-c="logo" hidden><div class="row" id="logoB">${logoBox(t.logo)}</div>
+  <h2>Cursos</h2>${cs.length ? `<div class="row">${cs.map(c => `<label class="ck"><input type="checkbox" name="curso" value="${c.id}" id="fc_${c.id}" ${t.courses.includes(c.id) ? 'checked' : ''}>${h(c.name)}</label>`).join('')}</div>` : '<p class="s">Aún no tienes cursos. Puedes agregarlos después en Cursos.</p>'}
+  <h2>Formato de la hoja</h2>${used ? '<p class="tag">Ya hay hojas corregidas. Si cambias el formato, las hojas impresas dejarán de leerse.</p>' : isNew ? '' : '<p class="s">Si cambias el formato, vuelve a imprimir las hojas.</p>'}
+  <p class="s">Agrega un ítem por cada tipo de pregunta. Aparecen en la hoja en este orden y con numeración corrida, hasta 120 preguntas en total.</p><div id="its">${OMR.itemsOf(t).map(itRow).join('')}</div><button type="button" data-a="addIt">Agregar ítem</button>
+  <label style="margin-top:14px">Instrucciones de la hoja<input id="f_instr" maxlength="135" value="${h(t.instr)}" placeholder="${h(OMR.INSTR)}"></label><div class="grid" style="margin-top:12px"><label>Formas<select id="f_forms">${[1, 2, 3, 4].map(n => opt(n, n === 1 ? 'Una' : `${n} (A a ${L[n - 1]})`, t.forms)).join('')}</select></label></div>
+  <h2>Preguntas de desarrollo</h2><p class="s">Se imprimen con renglones para responder: bajo las otras preguntas si caben, o en una página aparte. Las corriges a mano y anotas el puntaje en Resultados.</p><div id="devs">${t.dev.map(devRow).join('')}</div><button type="button" data-a="addDev">Agregar pregunta de desarrollo</button><label class="ck"><input type="checkbox" id="f_devB" ${OMR.hasDevB(t) ? 'checked' : ''}> Imprimir también burbujas para que yo marque el puntaje y lo lea la cámara</label>
+  <h2>Nota</h2><div class="grid"><label>Exigencia (%)<input id="f_exig" type="number" min="1" max="100" value="${t.exig}"></label><label>Nota mínima<input id="f_nmin" type="number" step="0.1" value="${t.nmin}"></label><label>Nota de aprobación<input id="f_pass" type="number" step="0.1" value="${t.pass}"></label><label>Nota máxima<input id="f_nmax" type="number" step="0.1" value="${t.nmax}"></label><label>Descuento por mala<select id="f_pen">${[[0, 'Sin descuento'], [.25, '1/4 de los puntos'], [.3333, '1/3 de los puntos'], [.5, '1/2 de los puntos']].map(([v, n]) => opt(v, n, t.pen)).join('')}</select></label></div>
+  <div class="row" style="margin-top:20px"><button class="pri">${isNew ? 'Crear prueba' : 'Guardar cambios'}</button>${isNew ? '<button type="button" data-a="closeD">Cancelar</button>' : '<button type="button" data-a="dupT">Duplicar prueba</button><button type="button" class="lnk" data-a="delT">Eliminar prueba</button>'}</div></form>`;
+}
+const devRow = d => `<div class="box dv" style="margin-bottom:10px"><label>Enunciado<textarea class="dn" rows="2" maxlength="400">${h(d.name)}</textarea></label><div class="grid g2" style="margin-top:8px"><label>Espacio para responder<select class="de">${[[0, 'Sin espacio'], [3, '3 renglones'], [5, '5 renglones'], [8, '8 renglones'], [12, '12 renglones'], [18, '18 renglones'], [28, 'Una página']].map(([v, n]) => opt(v, n, d.esp || 0)).join('')}</select></label><label>Puntaje máximo (0 si no suma a la nota)<input class="dm" type="number" min="0" max="50" value="${d.max}"></label></div><label style="margin-top:8px">Rúbrica (opcional, no se imprime)<textarea class="dr" rows="2" maxlength="3000">${h(d.rub)}</textarea></label><button type="button" class="lnk" data-a="delDev">Quitar</button></div>`;
+const itRow = i => `<div class="box it" data-id="${h(i.id)}" style="margin-bottom:10px"><div class="grid"><label>Tipo<select class="ty" data-c="ity">${Object.entries(OMR.TYPES).map(([k, x]) => opt(k, x.name, i.type)).join('')}</select></label><label><span class="ln">${i.type === 'sec' ? 'Hechos por ordenar (2 a 9)' : i.type === 'par' ? 'Conceptos' : 'Preguntas'}</span><input class="in" type="number" min="1" max="120" required value="${i.n}"></label><label class="lo" ${i.type === 'alt' || i.type === 'par' ? '' : 'hidden'}><span>${i.type === 'par' ? 'Definiciones' : 'Alternativas'}</span><select class="io">${opts(i.type, i.opt)}</select></label></div><label style="margin-top:8px">Título en la hoja (opcional)<input class="ti" maxlength="90" value="${h(i.title)}" placeholder="${h(OMR.TYPES[i.type].title)}"></label><button type="button" class="lnk" data-a="delIt">Quitar ítem</button></div>`;
+const opts = (ty, v) => { const x = OMR.TYPES[ty], o = []; for (let n = x.min; n <= x.max; n++) o.push(opt(n, `${n} (A a ${L[n - 1]})`, v)); return o.join(''); };
+const vCfg = t => form(t, false);
+async function submitCfg(f) {
+  const isNew = !!f.dataset.new, t = isNew ? { ...blank(), id: uid(), at: Date.now(), courses: [] } : clone(T(cur.id)), v = k => $('#f_' + k).value, fmt = x => JSON.stringify([OMR.itemsOf(x).map(i => [i.type, i.n, i.opt]), x.forms, x.dev.map(d => [d.max, d.esp || 0]), OMR.hasDevB(x), OMR.layoutHash(x)]), was = clone(t);
+  const sel = [...f.querySelectorAll('[name=curso]:checked')].map(x => x.value);
+  const lost = t.courses.filter(c => !sel.includes(c) && C(c) && results(t, c).length);
+  if (lost.length && !await ask('Vas a quitar un curso que ya tiene hojas corregidas. Sus resultados se ocultarán hasta que lo agregues de nuevo.', 'Quitar curso')) return;
+  Object.assign(t, { title: v('title').trim() || 'Prueba sin nombre', subject: v('subject').trim(), date: v('date') || today(), prof: v('prof').trim(), cole: v('cole').trim(), logo: v('logo'), instr: v('instr').trim(), courses: sel, forms: +v('forms'), exig: Math.min(100, Math.max(1, num(v('exig'), 60))), nmin: num(v('nmin'), 1), nmax: num(v('nmax'), 7), pass: num(v('pass'), 4), pen: +v('pen') });
+  if (!(t.nmin < t.pass && t.pass <= t.nmax)) return toast('La nota de aprobación debe quedar entre la mínima y la máxima.');
+  const its = [...f.querySelectorAll('.it')].map(e => { const type = e.querySelector('.ty').value, n = Math.min(120, Math.max(1, Math.round(num(e.querySelector('.in').value, 1)))); return { id: e.dataset.id === 'undefined' || !e.dataset.id ? 'i0' : e.dataset.id, type, n, opt: type === 'vf' ? 2 : type === 'sec' ? n : +e.querySelector('.io').value, title: e.querySelector('.ti').value.trim() }; });
+  if (!its.length) return toast('Agrega al menos un ítem.');
+  if (its.length > 8) return toast('El máximo es 8 ítems.');
+  if (its.some(i => i.type === 'sec' && (i.n < 2 || i.n > 9))) return toast('Cada secuencia debe tener entre 2 y 9 hechos.');
+  if (its.reduce((a, i) => a + i.n, 0) > 120) return toast('La hoja admite hasta 120 preguntas en total.');
+  const devB = $('#f_devB').checked;
+  t.dev = [...f.querySelectorAll('.dv')].slice(0, 6).map(d => ({ name: d.querySelector('.dn').value.replace(/\s+/g, ' ').trim(), max: Math.min(devB ? 10 : 50, Math.max(0, Math.round(num(d.querySelector('.dm').value, 4)))), esp: +d.querySelector('.de').value, rub: d.querySelector('.dr').value.trim() }));
+  // las pruebas creadas antes conservan su hoja mientras no se les cambie el formato
+  const old = its.length === 1 && its[0].type === 'alt' && !its[0].title && !t.dev.some(d => d.esp) && devB === t.dev.length > 0;
+  const from = []; let o = 0; for (const i of OMR.itemsOf(was)) { from.push([i.id || 'i0', i.type, o, i.n]); o += i.n; }
+  const src = its.flatMap(i => { const x = from.find(z => z[0] === i.id && z[1] === i.type); return Array.from({ length: i.n }, (_, k) => x && k < x[3] ? x[2] + k : -1); }), info = its.flatMap(i => Array(i.n).fill(i.opt));
+  if (!was.items && !isNew && old) { delete t.items; delete t.devB; } else { t.items = its; t.devB = devB; }
+  t.nQ = info.length; t.nOpt = its[0].opt;
+  if (t.items && OMR.layout(t).over) return toast('No caben tantas preguntas en una página. Reduce ítems u opciones.');
+  t.keys = [...Array(t.forms).keys()].map(i => src.map((q, j) => { const k = was.keys[i]?.[q] || ''; return k === '*' ? k : [...k].filter(c => L.indexOf(c) < info[j]).join(''); }));
+  t.pts = src.map(q => was.pts[q] ?? 1); t.tags = src.map(q => was.tags[q] || '');
+  if (!isNew && fmt(was) !== fmt(t) && t.courses.some(c => results(t, c).length)) {
+    if (!await ask('Cambiaste el formato y ya hay hojas corregidas. Las hojas impresas dejarán de leerse y las respuestas guardadas pueden no calzar con las preguntas nuevas. Es más seguro duplicar la prueba. ¿Guardar igual?', 'Guardar igual')) return;
+    for (const c of t.courses) for (const x of results(t, c)) if (src.some((q, j) => q !== j) || x.a.length !== t.nQ) putRes(t, c, x.n, { ...clone(x), a: src.map(q => x.a[q] || '-').join(''), dub: [] });
+  }
+  if (isNew) { const u = tests().map(x => x.code); do t.code = 1 + Math.floor(Math.random() * 4094); while (u.includes(t.code)); }
+  put('t-' + t.id, t);
+  if (isNew) { dlg.close(); location.hash = `p-${t.id}-pauta`; } else { render(); toast('Cambios guardados'); }
+}
+
+/* ---------- cursos ---------- */
+function vCourses() {
+  const cs = courses();
+  return `<h1>Cursos</h1>${cs.length ? `<ul class="list">${cs.map(c => `<li><a class="item" href="#c-${c.id}"><div><b>${h(c.name)}</b><br><span class="s">${c.students.length} estudiantes</span></div></a></li>`).join('')}</ul>` : '<p>Agrega un curso para poder asignar notas.</p>'}
+  <h2>Agregar un curso</h2><form id="newC"><div class="grid g2"><label>Nombre del curso<input id="nc_name" required maxlength="20" placeholder="8° A"></label><label>Lista desde Excel (opcional)<input id="nc_file" type="file" accept=".xlsx,.xls,.csv" data-c="xl"></label></div><label style="margin-top:12px">Estudiantes, uno por línea y en orden de lista<textarea id="nc_list" rows="7" placeholder="Pega aquí la columna de nombres"></textarea></label><div class="row" style="margin-top:12px"><button class="pri">Guardar curso</button></div></form>`;
+}
+function parseList(s, from = []) {
+  let n = Math.max(0, ...from.map(x => x.n)); const out = [...from], used = new Set(from.map(x => x.n));
+  for (const l of s.split(/\r?\n/)) {
+    const m = l.trim().match(/^(\d{1,2})[\s.)\-;,]+(.*\p{L}.*)$/u), name = (m ? m[2] : l).replace(/\s+/g, ' ').trim(); if (!/\p{L}/u.test(name)) continue;
+    let k = m ? +m[1] : n + 1; if (!k || used.has(k)) k = Math.max(0, ...used) + 1; if (k > 99) break;
+    used.add(k); n = k; out.push({ n: k, name: name.slice(0, 60) });
+  }
+  return out.sort((a, b) => a.n - b.n);
+}
+function vCourse(c) {
+  const ts = tests().filter(t => t.courses.includes(c.id)).reverse(), R = ts.map(t => Object.fromEntries(results(t, c.id).map(r => [r.n, OMR.grade(t, r).nota])));
+  return `<div class="row sp"><h1>${h(c.name)}</h1><button data-a="renC">Cambiar nombre</button></div><p class="s">${c.students.length} estudiantes</p>
+  ${c.students.length ? `<div class="scroll"><table><thead><tr><th class="n">N°</th><th>Estudiante</th>${ts.map(t => `<th class="n">${h(t.title)}</th>`).join('')}${ts.length > 1 ? '<th class="n">Promedio</th>' : ''}</tr></thead><tbody>${c.students.map(s => { const v = R.map(r => r[s.n]), ok = v.filter(x => x != null); return `<tr data-a="stu" data-n="${s.n}" tabindex="0"><td class="n">${s.n}</td><td>${h(s.name)}</td>${v.map((x, i) => `<td class="n ${x < ts[i].pass ? 'low' : ''}">${nf(x)}</td>`).join('')}${ts.length > 1 ? `<td class="n"><b>${ok.length ? nf(ok.reduce((a, b) => a + b) / ok.length) : '–'}</b></td>` : ''}</tr>`; }).join('')}</tbody></table></div><p class="s" style="margin-top:8px">Toca un nombre para corregirlo o quitarlo. El número de lista se mantiene, porque une a cada estudiante con sus hojas.</p>` : ''}
+  <h2>Agregar estudiantes</h2><form id="addS"><label>Uno por línea<textarea id="as_list" rows="4"></textarea></label><div class="row" style="margin-top:12px"><button class="pri">Agregar</button><button type="button" class="lnk" data-a="delC">Eliminar curso</button></div></form>`;
+}
+
+/* ---------- datos, vínculo e instalación ---------- */
+let installEv = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEv = e; if (cur.v === 'datos') refresh(); });
+const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+const vData = () => `<h1>Tus datos</h1>
+${installed() ? '' : `<div class="box"><h3>Instala la app en este equipo</h3>${installEv ? '<button class="pri" data-a="install">Instalar</button>' : `<p style="margin:0">${/iPhone|iPad/.test(navigator.userAgent) ? 'En Safari, toca Compartir y luego «Agregar a inicio».' : 'En el menú del navegador, elige «Instalar app» o «Agregar a pantalla de inicio».'} Instalada, funciona sin internet y protege mejor tus datos.</p>`}</div>`}
+<h2>Sincronizar tus equipos</h2>${link ? `<p id="linkSt" role="status">${h(linkText())}</p><p>Para sumar otro equipo, abre Lápiz Mina en él, entra a Datos y escanea este código o escribe la clave.</p><div class="row" style="align-items:center;gap:20px"><canvas id="qr" aria-label="Código QR para vincular"></canvas><div><span class="s">Clave</span><br><b class="code">${link.match(/.{4}/g).join(' ')}</b></div></div><p class="s" style="margin-top:12px">Quien tenga esta clave puede ver y cambiar tus datos. No la compartas ni la proyectes.</p><button data-a="unlink">Desvincular este equipo</button>`
+: `<p>Tus equipos se pasan los datos directamente, cifrados. Para que se encuentren, ambos deben tener la app abierta y con internet.</p><div class="row"><button class="pri" data-a="mkLink">Crear clave en este equipo</button><button data-a="qrScan">Escanear código de otro equipo</button></div><div id="qrBox"></div><form id="codeF" style="margin-top:14px"><label>O escribe la clave del otro equipo<input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="24" placeholder="XXXX XXXX XXXX XXXX"></label><button style="margin-top:10px">Vincular</button></form>`}
+<h2>Pasar datos con un archivo</h2><p>Sirve sin internet: envía el respaldo por LocalSend, cable o correo y recupéralo en el otro equipo. También te protege si pierdes el teléfono.</p><div class="row"><button class="pri" data-a="bak">Descargar respaldo</button><label class="btn" for="rest">Recuperar respaldo</label><input id="rest" type="file" accept=".json,application/json" data-c="rest" hidden></div>
+<h2>Privacidad</h2><p>Cursos, notas y resultados están solo en tus equipos. Las fotos de las hojas se leen aquí mismo y no se guardan ni se envían.</p><button data-a="wipe">Borrar todo en este equipo</button>
+<h2>Ejemplo</h2><p>Crea el curso ficticio «6° ejemplo» y una prueba con los cuatro tipos de ítem y desarrollo, con 13 hojas ya corregidas. Puedes eliminarlos después. Si ya lo cargaste, vuelve a su estado inicial.</p><button data-a="demo">Cargar ejemplo</button>`;
+function drawQr() {
+  const c = $('#qr'); if (!c) return; const q = qrcode(0, 'M'); q.addData(location.origin + location.pathname + '#vincular-' + link); q.make();
+  const n = q.getModuleCount(), k = 5; c.width = c.height = (n + 8) * k; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = '#000';
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (q.isDark(i, j)) x.fillRect((j + 4) * k, (i + 4) * k, k, k);
+}
+async function join(code) {
+  if (!code) return toast('Esa clave no es válida. Son 16 letras y números.');
+  if (code === link) return toast('Este equipo ya usa esa clave.');
+  if (!await ask(`${link ? 'Este equipo dejará su clave actual. ' : ''}Los datos de este equipo y los del otro se juntarán en ambos. Si algo se cambió en los dos, queda lo más reciente.`, 'Vincular')) return;
+  await setLink(code); render(); toast('Equipo vinculado. Mantén la app abierta en ambos.');
+}
+async function qrScan() {
+  if (stream) return stopCam();
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }); } catch { return toast('No se pudo usar la cámara. Escribe la clave.'); }
+  const box = $('#qrBox'); if (!box) return stopCam();
+  box.innerHTML = '<div class="cam"><video playsinline muted autoplay></video><div class="hint">Apunta al código del otro equipo</div></div>'; const v = box.querySelector('video'); v.srcObject = stream; v.play().catch(() => {});
+  const step = () => {
+    if (!stream || !v.isConnected) return stopCam();
+    if (v.videoWidth) { const k = Math.min(1, 800 / v.videoWidth), w = work.width = Math.round(v.videoWidth * k), t = work.height = Math.round(v.videoHeight * k), x = work.getContext('2d', { willReadFrequently: true }); x.drawImage(v, 0, 0, w, t); const r = jsQR(x.getImageData(0, 0, w, t).data, w, t), c = r && cleanCode(r.data); if (c) { stopCam(); box.innerHTML = ''; return join(c); } }
+    loop = setTimeout(step, 150);
+  }; step();
+}
+function demo() {
+  const N = ['Amanda Araya', 'Benjamín Bravo', 'Catalina Cáceres', 'Diego Donoso', 'Emilia Espinoza', 'Felipe Fuentes', 'Gabriela Gálvez', 'Hugo Herrera', 'Isidora Ibáñez', 'Joaquín Jara', 'Laura Leiva', 'Martín Muñoz', 'Natalia Núñez', 'Óscar Olivares', 'Paula Pizarro'];
+  const cid = 'ejemplocurso', tid = 'ejemploprueba', code = C(cid)?.code || freeCode();
+  const c = { id: cid, name: '6° ejemplo', code, students: N.map((name, i) => ({ n: i + 1, name })) };
+  // por dentro A = primera burbuja: en verdadero o falso A es V; en secuencia A es 1.er lugar
+  const key = [...'BDACBADCCA' + 'ABBABA' + 'CAEBD' + 'CAEBD'], tag = [[10, 'Conocer hechos y procesos'], [6, 'Conocer hechos y procesos'], [5, 'Manejar conceptos'], [5, 'Ordenar en el tiempo']];
+  const items = [{ id: 'e1', type: 'alt', n: 10, opt: 4, title: '' }, { id: 'e2', type: 'vf', n: 6, opt: 2, title: '' }, { id: 'e3', type: 'par', n: 5, opt: 6, title: 'Asocia cada concepto con su definición' }, { id: 'e4', type: 'sec', n: 5, opt: 5, title: 'Ordena los hechos: marca el lugar que ocupa cada uno' }];
+  const t = { ...blank(), id: tid, at: Date.now(), code: 4095, title: 'Ejemplo: Independencia de Chile', subject: 'Historia', prof: 'Nombre de ejemplo', cole: 'Escuela de ejemplo', courses: [cid], items, nQ: key.length, nOpt: 4, keys: [key], tags: tag.flatMap(([n, x]) => Array(n).fill(x)), devB: false,
+    dev: [{ name: 'Explica dos causas de la Independencia de Chile y da un ejemplo de cada una.', max: 6, esp: 5, rub: 'Por cada causa: 1 punto por nombrarla, 1 por explicarla y 1 por el ejemplo.' }] };
+  while (tests().some(x => x.id !== tid && x.code === t.code)) t.code--;
+  put('c-' + cid, c); put('t-' + tid, t);
+  let s = 5; const rnd = () => (s = s * 16807 % 2147483647) / 2147483647, Q = OMR.qinfo(t);
+  c.students.slice(0, 13).forEach((x, i) => {
+    const sk = .5 + ((i * 7) % 13) / 26;
+    putRes(t, cid, x.n, { n: x.n, f: 0, a: key.map((k, q) => { const v = rnd(), m = Q[q].lab.length; return v < sk - (q > 20 ? .15 : q > 15 ? .05 : -.05) ? k : v > .97 ? '-' : L[(L.indexOf(k) + 1 + Math.floor(rnd() * (m - 1))) % m]; }).join(''), d: [i > 10 ? null : Math.round(sk * 6)], dub: [], ts: Date.now() });
+  });
+  location.hash = `p-${tid}-hojas`; render();
+}
+function freeCode() { const u = courses().map(c => c.code); const f = Array.from({ length: 127 }, (_, i) => i + 1).filter(i => !u.includes(i)); return f[Math.floor(Math.random() * f.length)] || 0; }
+
+/* ---------- exportar ---------- */
+function xls(t) {
+  if (!window.XLSX) return toast('El módulo de Excel aún se está cargando. Inténtalo en unos segundos.');
+  const cid = selCourse === '*' ? '' : cidOf(t), rows = rowsOf(t, cid), wb = XLSX.utils.book_new(), Q = OMR.qinfo(t), mx = Math.max(...Q.map(i => i.lab.length)), mix = OMR.itemsOf(t).some(i => i.type === 'vf' || i.type === 'sec'), tg = [...new Set(t.tags.slice(0, t.nQ).filter(Boolean))];
+  const safe = a => a.map(r => r.map(x => typeof x === 'string' && /^[=+@]/.test(x) ? "'" + x : x)), add = (n, a, w) => { const s = XLSX.utils.aoa_to_sheet(safe(a)); s['!cols'] = w.map(wch => ({ wch })); XLSX.utils.book_append_sheet(wb, s, n); };
+  add('Notas', [['Curso', 'N°', 'Estudiante', 'Forma', 'Buenas', 'Malas', 'Omitidas', ...t.dev.map((d, i) => d.name || 'Desarrollo ' + (i + 1)), 'Puntaje', 'Máximo', '% logro', 'Nota', ...tg.map(x => '% ' + x)], ...rows.map(({ c, s, r, g }) => r ? [c.name, s.n, s.name, L[r.f], g.good, g.bad, g.om, ...t.dev.map((_, i) => r.d?.[i] ?? ''), g.p, g.max, Math.round(g.pct * 1000) / 10, g.nota, ...tg.map(x => g.tags[x] ? Math.round(g.tags[x][0] / g.tags[x][1] * 1000) / 10 : '')] : [c.name, s.n, s.name])], [10, 5, 32]);
+  add('Respuestas', [['Curso', 'N°', 'Estudiante', 'Forma', ...[...Array(t.nQ).keys()].map(q => q + 1)], ...t.keys.map((k, f) => ['', '', 'PAUTA', L[f], ...[...Array(t.nQ).keys()].map(q => k[q] === '*' ? 'Anulada' : show(k[q] || '', Q[q]))]), ...rows.filter(x => x.r).map(({ c, s, r }) => [c.name, s.n, s.name, L[r.f], ...[...r.a].map((a, q) => a === '-' ? '' : a === '*' ? 'Doble' : show(a, Q[q]))])], [10, 5, 32]);
+  const q = [['Forma', 'Pregunta', 'Clave', 'Habilidad', '% logro', 'Discriminación', ...[...L.slice(0, mx)].map((c, i) => mix ? 'Opción ' + (i + 1) : c), 'Doble', 'Omitida']];
+  for (let f = 0; f < t.forms; f++) for (const x of analysis(t, cid, f).it) q.push([L[f], x.q + 1, x.key === '*' ? 'Anulada' : show(x.key, x.i), t.tags[x.q] || '', x.key === '*' ? '' : Math.round(x.p * 1000) / 10, x.disc == null || x.key === '*' ? '' : Math.round(x.disc * 100) / 100, ...Array.from({ length: mx }, (_, i) => i < x.i.lab.length ? x.dist[i][1] : ''), ...x.dist.slice(-2).map(d => d[1])]);
+  add('Preguntas', q, [7, 9, 9, 26]);
+  save(t.title + '.xlsx', XLSX.write(wb, { type: 'array', bookType: 'xlsx' }));
+}
+function reports(t) {
+  const rows = rowsOf(t, selCourse === '*' ? '' : cidOf(t)).filter(x => x.r); if (!rows.length) return toast('Aún no hay hojas corregidas.');
+  const pages = [];
+  rows.forEach(({ c, s, r, g }) => {
+    const Q = OMR.qinfo(t), o = [], tx = (s, x, y, z = 10, k = {}) => o.push({ t: 'text', s: String(s), x, y, z, g: 0, ...k }); let y = 60;
+    tx(t.title, 50, y, 18, { b: 1, max: 400 }); tx(nf(g.nota), 562, y + 14, 34, { b: 1, a: 'r' });
+    tx([t.subject, c.name, t.date.split('-').reverse().join('-')].filter(Boolean).join('  ·  '), 50, y += 18, 10, { g: .35 }); tx(`${s.n}. ${s.name}`, 50, y += 26, 13, { b: 1, max: 400 });
+    tx(`${pt(g.p)} de ${pt(g.max)} puntos (${pc(g.pct)}). Buenas: ${g.good}. Malas: ${g.bad}. Omitidas: ${g.om}.${g.pend ? ' Falta puntaje de desarrollo: nota provisoria.' : ''}`, 50, y += 18);
+    y += 14; Object.entries(g.tags).forEach(([n, v]) => { const p = v[0] / v[1]; tx(n, 50, y += 17, 10, { max: 200 }); o.push({ t: 'rect', x: 260, y: y - 8, w: 240, h: 9, g: .88 }); if (p) o.push({ t: 'rect', x: 260, y: y - 8, w: 240 * p, h: 9, g: .2 }); tx(pc(p), 562, y, 10, { a: 'r' }); });
+    t.dev.forEach((d, i) => d.max && tx(`${d.name || 'Desarrollo ' + (i + 1)}: ${r.d?.[i] == null ? 'pendiente' : pt(r.d[i]) + ' de ' + d.max}`, 50, y += 17, 10, { max: 500 }));
+    tx('Respuestas (marcada / correcta)', 50, y += 30, 11, { b: 1 }); const k = t.keys[r.f] || [], per = Math.ceil(t.nQ / 4), rh = Math.min(16, (750 - y) / per);
+    for (let q = 0; q < t.nQ; q++) { const a = r.a[q], st = g.st[q]; tx(`${q + 1}.  ${a === '-' ? 'omitida' : a === '*' ? 'doble' : show(a, Q[q])}${st === 'x' ? '  anulada' : st === 'ok' ? '  bien' : ' / ' + show(k[q] || '?', Q[q])}`, 50 + Math.floor(q / per) * 130, y + 18 + (q % per) * rh, Math.min(10, rh - 1), { b: st === 'no' || st === 'om' ? 1 : 0 }); }
+    pages.push(o);
+  });
+  save(`Informes ${t.title}.pdf`, OMR.pdf(pages));
+}
+
+/* ================= Eventos ================= */
+const act = {
+  newTest() { dlg.innerHTML = '<h1>Nueva prueba</h1><br>' + form({ ...blank(), prof: tests().find(x => x.prof)?.prof || '', cole: tests().find(x => x.cole)?.cole || '', logo: tests().find(x => x.logo)?.logo || '', courses: courses().length === 1 ? [courses()[0].id] : [] }, true); dlg.showModal(); dlg.scrollTop = 0; },
+  closeD() { dlg.close(); }, demo,
+  cam() { stream ? stopCam() : startCam(); },
+  repl(b) { const s = scans.find(x => x.id === b.dataset.s), t = T(s.tid), old = clone(results(t, s.c).find(x => x.n === s.n)); store(s); drawScans(); toast('Hoja reemplazada', () => { putRes(t, s.c, s.n, old); s.st = 'dup'; drawScans(); }); },
+  fix(b) { const s = scans.find(x => x.id === b.dataset.s), q = +b.dataset.q; s.r.a = s.r.a.slice(0, q) + b.dataset.v + s.r.a.slice(q + 1); s.r.dub = s.r.dub.filter(x => x !== q); if (s.st === 'ok') store(s); drawScans(); },
+  sform(b) { const s = scans.find(x => x.id === b.dataset.s); s.r.f = +b.dataset.v; s.form = false; if (s.st === 'ok') store(s); drawScans(); },
+  async disc(b) {
+    const s = scans.find(x => x.id === b.dataset.s), t = T(s.tid);
+    if (s.st === 'ok') { if (!await ask('Se borrará el resultado guardado de esta hoja.', 'Borrar hoja')) return; putRes(t, s.c, s.n, null); }
+    scans = scans.filter(x => x !== s); lastSig = ''; drawScans();
+  },
+  open(b) { openRes(b.dataset.k, +b.dataset.n); },
+  eda(b) { const q = +b.dataset.q, v = ed.r.a[q] === b.dataset.v ? '-' : b.dataset.v; ed.r.a = ed.r.a.slice(0, q) + v + ed.r.a.slice(q + 1); ed.r.dub = ed.r.dub.filter(x => x !== q); drawEd(); dlg.querySelector(`[data-a=eda][data-q="${q}"][data-v="${b.dataset.v}"]`)?.focus({ preventScroll: true }); },
+  edf(b) { ed.r.f = +b.dataset.v; drawEd(); },
+  aiok(b) { ed.r.d[+b.dataset.i] = +b.dataset.v; drawEd(); },
+  eds() { ed.r.dub = []; ed.r.ts = Date.now(); putRes(T(cur.id), ed.cid, ed.n, ed.r); dlg.close(); render(); toast('Resultado guardado'); },
+  edx() { dlg.close(); },
+  async edel() { if (!await ask('Se borrarán las respuestas y la nota de este estudiante en esta prueba.', 'Borrar hoja')) return; putRes(T(cur.id), ed.cid, ed.n, null); dlg.close(); render(); },
+  xls() { xls(T(cur.id)); }, rep() { reports(T(cur.id)); },
+  key(b) { const q = +b.dataset.q; setKey(q, k => { k = k === '*' ? '' : k; return k.includes(b.dataset.v) ? k.replace(b.dataset.v, '') : [...k + b.dataset.v].sort().join(''); }); },
+  anul(b) { setKey(+b.dataset.q, k => k === '*' ? '' : '*'); },
+  bulk() {
+    const t = clone(T(cur.id)), f = Math.min(selForm, t.forms - 1), old = clone(t), tr = $('#tramo').value, Q = OMR.qinfo(t), s = []; let done = [];
+    for (const c of $('#pega').value.toUpperCase()) { if (!/[A-Z\d]/.test(c)) continue; const i = Q[s.length]; if (i && i.it.type !== 'sec' && /\d/.test(c)) continue; const k = i ? i.lab.indexOf(c) : 0; if (k < 0) return toast(`La clave «${c}» no sirve para la pregunta ${s.length + 1}, que admite ${i.lab.join(', ')}. No cambié nada.`); s.push(L[k]); }
+    if (s.length) { s.slice(0, t.nQ).forEach((c, i) => t.keys[f][i] = c); done.push(`${Math.min(s.length, t.nQ)} claves`); if (s.length > t.nQ) done.push(`sobraron ${s.length - t.nQ}`); }
+    let n = 0; for (const p of tr.split(/[;\n]/)) { const m = p.trim().match(/^(\d+)\s*(?:[-–a]\s*(\d+))?\s*[:.]?\s+(.+)$/); if (m) for (let q = +m[1]; q <= Math.min(t.nQ, +(m[2] || m[1])); q++) if (q > 0) { t.tags[q - 1] = m[3].trim(); n++; } }
+    if (n) done.push(`${n} habilidades`); if (!done.length) return toast('No encontré claves ni tramos para aplicar.');
+    t.tags = Array.from({ length: t.nQ }, (_, i) => t.tags[i] || ''); put('t-' + t.id, t); render(); toast('Aplicado: ' + done.join(', '), () => { put('t-' + t.id, old); render(); });
+  },
+  pdfB() { const t = T(cur.id); save(`Hoja en blanco ${t.title}.pdf`, OMR.pdf(OMR.sheetPages(t, { logo: logoOf(t.logo) }))); },
+  pdfN() { const t = T(cur.id), c = C(cidOf(t)), alt = $('#altF')?.checked, logo = logoOf(t.logo); save(`Hojas ${c.name} ${t.title}.pdf`, OMR.pdf(c.students.flatMap((s, i) => OMR.sheetPages(t, { logo, n: s.n, name: s.name, course: c.name, courseCode: c.code, form: t.forms > 1 && alt ? i % t.forms : null })))); },
+  addDev() { if (document.querySelectorAll('.dv').length > 5) return toast('El máximo es 6 preguntas de desarrollo.'); $('#devs').insertAdjacentHTML('beforeend', devRow({ name: '', max: 4, esp: 8, rub: '' })); },
+  noLogo() { $('#f_logo').value = ''; $('#logoB').innerHTML = logoBox(''); },
+  addIt() { $('#its').insertAdjacentHTML('beforeend', itRow({ id: uid(), type: 'vf', n: 10, opt: 2 })); },
+  delIt(b) { b.closest('.it').remove(); },
+  devq() {
+    const t = T(cur.id), D = t.dev.map((d, i) => [d, i]).filter(x => x[0].max), rows = rowsOf(t, selCourse === '*' ? '' : cidOf(t)).filter(x => x.r);
+    if (!rows.length) return toast('Primero escanea las hojas de este curso.');
+    dlg.innerHTML = `<h2 style="margin:0 0 8px">Puntajes de desarrollo</h2><p class="s">Se guardan al escribirlos. Deja en blanco lo que falte corregir.</p><div class="scroll"><table><thead><tr><th>Estudiante</th>${D.map(([d, i]) => `<th title="${h(d.name)}">Pregunta ${i + 1}<br>de 0 a ${d.max}</th>`).join('')}</tr></thead><tbody>${rows.map(({ c, s, r }) => `<tr><td>${s.n}. ${h(s.name)}</td>${D.map(([d, i]) => `<td><input id="dq${c.id}_${s.n}_${i}" style="width:84px;margin:0" type="number" inputmode="decimal" min="0" max="${d.max}" step="0.5" value="${r.d?.[i] ?? ''}" data-c="dq" data-k="${c.id}" data-n="${s.n}" data-i="${i}" aria-label="${h(s.name)}, pregunta ${i + 1}"></td>`).join('')}</tr>`).join('')}</tbody></table></div><div class="row" style="margin-top:14px"><button class="pri" data-a="devx">Listo</button></div>`; dlg.showModal();
+  },
+  devx() { dlg.close(); render(); },
+  delDev(b) { b.closest('.dv').remove(); },
+  dupT() { const t = clone(T(cur.id)), u = tests().map(x => x.code); t.id = uid(); t.at = Date.now(); t.title = 'Copia de ' + t.title; do t.code = 1 + Math.floor(Math.random() * 4094); while (u.includes(t.code)); put('t-' + t.id, t); location.hash = `p-${t.id}-ajustes`; setTimeout(() => toast('Prueba duplicada, sin resultados'), 60); },
+  async delT() { const t = T(cur.id); if (!await ask(`Se eliminará «${t.title}» con todos sus resultados. No se puede deshacer.`, 'Eliminar prueba')) return; Object.keys(docs).filter(i => i.startsWith(`r-${t.id}-`)).forEach(del); del('t-' + t.id); location.hash = 'pruebas'; },
+  async delC() { const c = C(cur.id), ts = tests().filter(t => t.courses.includes(c.id)); if (!await ask(`Se eliminará ${c.name}${ts.length ? ` y sus resultados en ${ts.length} ${ts.length === 1 ? 'prueba' : 'pruebas'}` : ''}. No se puede deshacer.`, 'Eliminar curso')) return; ts.forEach(t => { if (get(`r-${t.id}-${c.id}`)) del(`r-${t.id}-${c.id}`); put('t-' + t.id, { ...t, courses: t.courses.filter(x => x !== c.id) }); }); del('c-' + c.id); location.hash = 'cursos'; },
+  renC() { const c = C(cur.id); dlg.innerHTML = `<form id="renF"><label>Nombre del curso<input id="ren" required maxlength="20" value="${h(c.name)}"></label><div class="row" style="margin-top:12px"><button class="pri">Guardar</button><button type="button" data-a="closeD">Cancelar</button></div></form>`; dlg.showModal(); },
+  stu(b) { const s = C(cur.id).students.find(x => x.n === +b.dataset.n); dlg.innerHTML = `<form id="stuF" data-n="${s.n}"><label>Estudiante N° ${s.n}<input id="stN" required maxlength="60" value="${h(s.name)}"></label><div class="row" style="margin-top:12px"><button class="pri">Guardar</button><button type="button" data-a="closeD">Cancelar</button><button type="button" class="lnk" data-a="delS" data-n="${s.n}">Quitar del curso</button></div></form>`; dlg.showModal(); },
+  async delS(b) {
+    const c = clone(C(cur.id)), n = +b.dataset.n; if (!await ask('Se quitará de la lista y se borrarán sus resultados.', 'Quitar')) return;
+    tests().filter(t => t.courses.includes(c.id) && results(t, c.id).some(r => r.n === n)).forEach(t => putRes(t, c.id, n, null)); c.students = c.students.filter(s => s.n !== n); put('c-' + c.id, c); dlg.close(); render();
+  },
+  bak() { save(`Respaldo Lapiz Mina ${today()}.json`, JSON.stringify({ app: 'lapiz-mina', v: 1, docs })); }
+};
+function setKey(q, fn) {
+  const t = clone(T(cur.id)), f = Math.min(selForm, t.forms - 1), k = t.keys[f] ??= []; for (let i = 0; i < t.nQ; i++) k[i] ??= '';
+  k[q] = fn(k[q]); put('t-' + t.id, t);
+  const row = main.querySelectorAll('.q')[q]; row.querySelectorAll('.bb button').forEach(b => { const on = k[q].includes(b.dataset.v); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  const a = row.querySelector('[data-a=anul]'); a.textContent = k[q] === '*' ? 'Anulada: reactivar' : 'Anular'; a.setAttribute('aria-pressed', k[q] === '*');
+  const m = k.slice(0, t.nQ).filter(x => !x).length; $('#miss').textContent = m ? `Faltan ${m} respuestas.` : 'Pauta completa.';
+}
+const chg = {
+  curso(e) { selCourse = e.value || '*'; if (cur.tab !== 'escanear' && cur.tab) render(); },
+  orden(e) { sort = e.value; render(); }, forma(e) { selForm = +e.value; render(); },
+  sc(e) { const s = scans.find(x => x.id === e.dataset.s); s.c = e.value; s.st = 'who'; drawScans(); },
+  sn(e) { const s = scans.find(x => x.id === e.dataset.s); if (!e.value || !s.c) return; s.n = +e.value; const old = results(T(s.tid), s.c).find(x => x.n === s.n); if (old && old.a !== s.r.a) s.st = 'dup'; else store(s); drawScans(); },
+  edd(e) { const m = T(cur.id).dev[+e.dataset.i].max; ed.r.d[+e.dataset.i] = e.value === '' ? null : Math.min(m, Math.max(0, num(e.value, 0))); drawEd(); },
+  async logo(e) { if (!e.files[0]) return; try { const id = await addLogo(e.files[0]); if (!$('#f_logo')) return; $('#f_logo').value = id; $('#logoB').innerHTML = logoBox(id); toast('Logo cargado. Guarda la prueba para usarlo.'); } catch { toast('No se pudo abrir esa imagen. Prueba con un PNG o JPG.'); } e.value = ''; },
+  ity(e) { const b = e.closest('.it'), g = c => b.querySelector(c), ty = e.value; b.outerHTML = itRow({ id: b.dataset.id, type: ty, n: ty === 'sec' ? 5 : ty === 'par' ? Math.min(10, g('.in').value) : g('.in').value, opt: ty === 'par' ? 5 : 4, title: g('.ti').value }); },
+  dq(e) { const t = T(cur.id), i = +e.dataset.i, m = t.dev[i].max, r = clone(results(t, e.dataset.k).find(x => x.n === +e.dataset.n)); r.d = t.dev.map((_, j) => r.d?.[j] ?? null); r.d[i] = e.value === '' ? null : Math.min(m, Math.max(0, num(e.value, 0))); e.value = r.d[i] ?? ''; putRes(t, e.dataset.k, r.n, r); },
+  pts(e) { const t = clone(T(cur.id)); t.pts = Array.from({ length: t.nQ }, (_, i) => t.pts[i] ?? 1); t.pts[+e.dataset.q] = Math.max(0, num(e.value, 1)); put('t-' + t.id, t); },
+  tag(e) { const t = clone(T(cur.id)); t.tags = Array.from({ length: t.nQ }, (_, i) => t.tags[i] || ''); t.tags[+e.dataset.q] = e.value.trim(); put('t-' + t.id, t); },
+  async xl(e) {
+    if (!window.XLSX) return toast('El módulo de Excel aún se está cargando. Inténtalo en unos segundos.');
+    try {
+      const wb = XLSX.read(await e.files[0].arrayBuffer()), a = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1 });
+      const cols = Math.max(...a.map(r => r.length)), score = [...Array(cols).keys()].map(c => a.filter(r => typeof r[c] === 'string' && /\p{L}{2,}\s+\p{L}{2,}/u.test(r[c])).length), c = score.indexOf(Math.max(...score));
+      const l = a.map(r => String(r[c] ?? '').trim()).filter((x, i) => /\p{L}/u.test(x) && !(i < 8 && /nombre|estudiante|alumn|apellido|curso/i.test(x))); $('#nc_list').value = l.join('\n'); toast(`${l.length} nombres encontrados. Revísalos antes de guardar.`);
+    } catch { toast('No se pudo leer ese archivo.'); }
+  },
+  async rest(e) {
+    try { const j = JSON.parse(await e.files[0].text()); if (j.app !== 'lapiz-mina') throw 0; const k = Object.entries(j.docs).filter(([i, v]) => /^[ctrg]-[\w-]+$/.test(i) && v && typeof v === 'object'); if (!await ask(`El respaldo tiene ${k.length} elementos. Se sumarán a tus datos y reemplazarán los que coincidan.`, 'Recuperar')) return; k.forEach(([i, v]) => put(i, v)); render(); toast('Respaldo recuperado'); } catch { toast('Ese archivo no es un respaldo de Lápiz Mina.'); }
+  }
+};
+document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b && !b.disabled) act[b.dataset.a]?.(b); });
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('tr[data-a]')) act[e.target.dataset.a](e.target); });
+document.addEventListener('change', e => { const t = e.target; if (t.id === 'foto' || t.id === 'fotos') { files(t.files).then(() => t.value = ''); return; } if (t.dataset.c) chg[t.dataset.c]?.(t); });
+document.addEventListener('submit', e => {
+  e.preventDefault(); const f = e.target;
+  if (f.id === 'cfg') submitCfg(f);
+  if (f.id === 'newC') { const c = { id: uid(), code: freeCode(), name: $('#nc_name').value.trim(), students: parseList($('#nc_list').value) }; put('c-' + c.id, c); location.hash = 'c-' + c.id; setTimeout(() => toast(`Curso guardado con ${c.students.length} estudiantes`), 60); }
+  if (f.id === 'addS') { const c = clone(C(cur.id)), n = c.students.length; c.students = parseList($('#as_list').value, c.students); put('c-' + c.id, c); render(); toast(`${c.students.length - n} estudiantes agregados`); }
+  if (f.id === 'renF') { put('c-' + cur.id, { ...C(cur.id), name: $('#ren').value.trim() }); dlg.close(); render(); }
+  if (f.id === 'stuF') { const c = clone(C(cur.id)); c.students.find(s => s.n === +f.dataset.n).name = $('#stN').value.trim(); put('c-' + c.id, c); dlg.close(); render(); }
+});
+document.addEventListener('visibilitychange', () => { if (document.hidden && stream) stopCam(); });
+addEventListener('hashchange', () => { if (dlg.open) dlg.close(); $('#toast').hidden = true; render(); scrollTo(0, 0); });
+Object.assign(act, {
+  async install() { installEv?.prompt(); await installEv?.userChoice; installEv = null; render(); },
+  async mkLink() { await setLink(newCode()); render(); },
+  async unlink() { if (await ask('Este equipo dejará de recibir cambios. Sus datos se mantienen.', 'Desvincular')) { await setLink(''); render(); } },
+  qrScan,
+  async wipe() {
+    if (!await ask(`Se borrarán cursos, pruebas y notas de este equipo.${link ? ' En tus otros equipos se mantienen.' : ' Descarga un respaldo antes si los necesitas.'}`, 'Borrar todo')) return;
+    Link.stop(); link = ''; await tx('items', 'readwrite', s => s.clear()); await tx('conf', 'readwrite', s => s.clear()); docs = {}; meta = {}; scans = []; clockMax = 0; location.hash = 'pruebas'; render(); toast('Datos borrados de este equipo');
+  }
+});
+document.addEventListener('submit', e => { if (e.target.id === 'codeF') join(cleanCode($('#code').value)); });
+async function boot() {
+  try {
+    idb = await openDb(); (await tx('items', 'readonly', s => s.getAll())).forEach(x => apply(x.k, x.v, x.ts));
+  } catch { main.innerHTML = '<div class="wrap"><h1>No se puede guardar en este navegador</h1><p>Lápiz Mina necesita guardar datos en el equipo. Sal del modo privado o usa otro navegador.</p></div>'; return; }
+  navigator.storage?.persist?.().catch(() => {});
+  const c = await conf.get('link').catch(() => ''); link = c || ''; const inv = route().v === 'vincular' && cleanCode(route().id); if (inv) history.replaceState(null, '', '#datos');
+  render(); if (link) Link.start(link); if (inv) join(inv);
+}
+addEventListener('hashchange', () => { const r = route(); if (r.v === 'vincular') { const c = cleanCode(r.id); location.hash = 'datos'; join(c); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && link && (!Link.peer || Link.peer.destroyed || Link.peer.disconnected)) Link.start(link); });
+addEventListener('online', () => link && Link.start(link)); addEventListener('offline', () => { Link.state = 'net'; sync(); });
+boot();
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+}
