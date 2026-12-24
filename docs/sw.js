@@ -1,4 +1,4 @@
-const V = 'lapiz-mina-44ede10b8b6e', F = ["./", "app.css", "app.js", "archivo.woff2", "icono-180.png", "icono-192.png", "icono-512.png", "jsQR.js", "licencias.txt", "manifest.webmanifest", "omr.js", "peerjs.min.js", "qrcode.js", "xlsx.full.min.js"];
+const V = 'lapiz-mina-3b2f72da82ac', F = ["./", "app.css", "app.js", "archivo.woff2", "icono-180.png", "icono-192.png", "icono-512.png", "jsQR.js", "licencias.txt", "manifest.webmanifest", "omr.js", "peerjs.min.js", "qrcode.js", "xlsx.full.min.js"];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(F.map(u => new Request(u, { cache: 'reload' })))).then(() => skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith('lapiz-mina-') && x !== V).map(x => caches.delete(x)))).then(() => clients.claim())));
 self.addEventListener('fetch', e => { const u = new URL(e.request.url); if (e.request.method !== 'GET' || u.origin !== location.origin) return; e.respondWith(caches.open(V).then(async c => (await c.match(e.request.mode === 'navigate' ? './' : e.request, { ignoreSearch: true })) || fetch(e.request))); });

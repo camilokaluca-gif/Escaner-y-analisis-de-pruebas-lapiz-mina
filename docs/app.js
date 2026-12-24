@@ -161,6 +161,10 @@ async function addLogo(file) {
 }
 const logoBox = id => { const g = logoOf(id); return `${g ? `<img alt="Logo del establecimiento" src="data:image/jpeg;base64,${g.d}">` : ''}<label class="btn" for="logoF">${g ? 'Cambiar logo' : 'Agregar logo'}</label>${g ? '<button type="button" class="lnk" data-a="noLogo">Quitar logo</button>' : ''}`; };
 
+/* El establecimiento y el logo del curso mandan sobre los de la prueba */
+const conCurso = (t, c) => ({ ...t, cole: c?.cole || t.cole, logo: c?.logo || t.logo });
+const coleBox = (cole, logo) => `<label>Establecimiento (opcional)<input id="c_cole" maxlength="60" value="${h(cole)}"></label><div><b class="s">Logo del establecimiento (opcional)</b><input type="hidden" id="f_logo" value="${h(logo)}"><input type="file" id="logoF" accept="image/*" data-c="logo" hidden><div class="row" id="logoB" style="margin-top:4px">${logoBox(logo)}</div></div>`;
+
 /* ================= Pantallas ================= */
 let cur = {}, selCourse = '', selForm = 0;
 const cidOf = t => t.courses.includes(selCourse) && C(selCourse) ? selCourse : t.courses.find(i => C(i)) || '';
@@ -380,7 +384,7 @@ function vSheets(t) {
   <h2>Al imprimir</h2><ul class="st">${OMR.sheetPages(t).length > 1 ? `<li>Cada estudiante usa ${OMR.sheetPages(t).length} páginas. Escanea solo la primera, la que tiene los cuadros negros.</li>` : ''}<li>Papel carta, en tamaño real o ajustado a la página.</li><li>Revisa que salgan completos los cuatro cuadros de las esquinas.</li><li>Lápiz grafito oscuro o pasta azul o negra. El rojo casi no se lee.</li></ul></div>
   <div id="sheets" aria-label="Vista previa de la hoja"></div></div>`;
 }
-async function peek(t) { const box = $('#sheets'); if (!box || !t) return; const logo = await logoEl(t.logo); const k = C(cidOf(t)), s = k?.students[0]; OMR.sheetPages(t, s ? { logo, n: s.n, name: s.name, course: k.name, courseCode: k.code } : { logo }).forEach(o => { const c = document.createElement('canvas'); c.className = 'sheet'; c.style.marginBottom = '12px'; c.width = 1224; c.height = 1584; OMR.paint(c.getContext('2d'), o, 2); box.append(c); }); }
+async function peek(t) { const box = $('#sheets'); if (!box || !t) return; const k = C(cidOf(t)); t = conCurso(t, k); const logo = await logoEl(t.logo); if (!box.isConnected) return; const s = k?.students[0]; OMR.sheetPages(t, s ? { logo, n: s.n, name: s.name, course: k.name, courseCode: k.code } : { logo }).forEach(o => { const c = document.createElement('canvas'); c.className = 'sheet'; c.style.marginBottom = '12px'; c.width = 1224; c.height = 1584; OMR.paint(c.getContext('2d'), o, 2); box.append(c); }); }
 
 /* ---------- ajustes / nueva prueba ---------- */
 const blank = () => ({ title: '', subject: '', date: today(), courses: [], prof: '', cole: '', instr: '', items: [{ id: uid(), type: 'alt', n: 30, opt: 4 }], nQ: 30, nOpt: 5, forms: 1, keys: [[]], pts: [], tags: [], pen: 0, dev: [], exig: 60, nmin: 1, nmax: 7, pass: 4 });
@@ -388,7 +392,7 @@ let draft = null;
 function form(t, isNew) {
   const cs = courses(), used = !isNew && t.courses.some(c => results(t, c).length);
   return `<form id="cfg" data-new="${isNew ? 1 : ''}"><div class="grid g2"><label>Nombre de la prueba<input id="f_title" required maxlength="80" value="${h(t.title)}"></label><label>Asignatura<input id="f_subject" maxlength="40" value="${h(t.subject)}"></label><label>Nombre del profesor o profesora<input id="f_prof" maxlength="50" value="${h(t.prof)}"></label><label>Establecimiento<input id="f_cole" maxlength="60" value="${h(t.cole)}"></label><label>Fecha<input id="f_date" type="date" value="${h(t.date)}"></label></div>
-  <h2>Logo del establecimiento</h2><p class="s">Se imprime arriba a la izquierda. Sirve una imagen PNG o JPG, ojalá con fondo blanco.</p><input type="hidden" id="f_logo" value="${h(t.logo)}"><input type="file" id="logoF" accept="image/*" data-c="logo" hidden><div class="row" id="logoB">${logoBox(t.logo)}</div>
+  <h2>Logo del establecimiento</h2><p class="s">Si el curso tiene su propio logo o establecimiento, en sus hojas se usan los del curso. Este sirve para los cursos que no tienen. PNG o JPG, ojalá con fondo blanco.</p><input type="hidden" id="f_logo" value="${h(t.logo)}"><input type="file" id="logoF" accept="image/*" data-c="logo" hidden><div class="row" id="logoB">${logoBox(t.logo)}</div>
   <h2>Cursos</h2>${cs.length ? `<div class="row">${cs.map(c => `<label class="ck"><input type="checkbox" name="curso" value="${c.id}" id="fc_${c.id}" ${t.courses.includes(c.id) ? 'checked' : ''}>${h(c.name)}</label>`).join('')}</div>` : '<p class="s">Aún no tienes cursos. Puedes agregarlos después en Cursos.</p>'}
   <h2>Formato de la hoja</h2>${used ? '<p class="tag">Ya hay hojas corregidas. Si cambias el formato, las hojas impresas dejarán de leerse.</p>' : isNew ? '' : '<p class="s">Si cambias el formato, vuelve a imprimir las hojas.</p>'}
   <p class="s">Agrega un ítem por cada tipo de pregunta. Aparecen en la hoja en este orden y con numeración corrida, hasta 120 preguntas en total.</p><div id="its">${OMR.itemsOf(t).map(itRow).join('')}</div><button type="button" data-a="addIt">Agregar ítem</button>
@@ -436,8 +440,8 @@ async function submitCfg(f) {
 /* ---------- cursos ---------- */
 function vCourses() {
   const cs = courses();
-  return `<h1>Cursos</h1>${cs.length ? `<ul class="list">${cs.map(c => `<li><a class="item" href="#c-${c.id}"><div><b>${h(c.name)}</b><br><span class="s">${c.students.length} estudiantes</span></div></a></li>`).join('')}</ul>` : '<p>Agrega un curso para poder asignar notas.</p>'}
-  <h2>Agregar un curso</h2><form id="newC"><div class="grid g2"><label>Nombre del curso<input id="nc_name" required maxlength="20" placeholder="8° A"></label><label>Lista desde Excel (opcional)<input id="nc_file" type="file" accept=".xlsx,.xls,.csv" data-c="xl"></label></div><label style="margin-top:12px">Estudiantes, uno por línea y en orden de lista<textarea id="nc_list" rows="7" placeholder="Pega aquí la columna de nombres"></textarea></label><div class="row" style="margin-top:12px"><button class="pri">Guardar curso</button></div></form>`;
+  return `<h1>Cursos</h1>${cs.length ? `<ul class="list">${cs.map(c => `<li><a class="item" href="#c-${c.id}"><div><b>${h(c.name)}</b><br><span class="s">${h([c.cole, c.students.length + ' estudiantes'].filter(Boolean).join(' · '))}</span></div></a></li>`).join('')}</ul>` : '<p>Agrega un curso para poder asignar notas.</p>'}
+  <h2>Agregar un curso</h2><form id="newC"><div class="grid g2"><label>Nombre del curso<input id="nc_name" required maxlength="20" placeholder="8° A"></label><label>Lista desde Excel (opcional)<input id="nc_file" type="file" accept=".xlsx,.xls,.csv" data-c="xl"></label>${coleBox(cs.find(c => c.cole)?.cole || tests().find(t => t.cole)?.cole || '', cs.find(c => c.logo)?.logo || tests().find(t => t.logo)?.logo || '')}</div><label style="margin-top:12px">Estudiantes, uno por línea y en orden de lista<textarea id="nc_list" rows="7" placeholder="Pega aquí la columna de nombres"></textarea></label><div class="row" style="margin-top:12px"><button class="pri">Guardar curso</button></div></form>`;
 }
 function parseList(s, from = []) {
   let n = Math.max(0, ...from.map(x => x.n)); const out = [...from], used = new Set(from.map(x => x.n));
@@ -450,7 +454,7 @@ function parseList(s, from = []) {
 }
 function vCourse(c) {
   const ts = tests().filter(t => t.courses.includes(c.id)).reverse(), R = ts.map(t => Object.fromEntries(results(t, c.id).map(r => [r.n, OMR.grade(t, r).nota])));
-  return `<div class="row sp"><h1>${h(c.name)}</h1><button data-a="renC">Cambiar nombre</button></div><p class="s">${c.students.length} estudiantes</p>
+  return `<div class="row sp"><h1>${h(c.name)}</h1><button data-a="renC">Editar curso y logo</button></div><p class="s">${h([c.cole, c.students.length + ' estudiantes', logoOf(c.logo) ? 'con logo' : 'sin logo propio'].filter(Boolean).join(' · '))}</p>
   ${c.students.length ? `<div class="scroll"><table><thead><tr><th class="n">N°</th><th>Estudiante</th>${ts.map(t => `<th class="n">${h(t.title)}</th>`).join('')}${ts.length > 1 ? '<th class="n">Promedio</th>' : ''}</tr></thead><tbody>${c.students.map(s => { const v = R.map(r => r[s.n]), ok = v.filter(x => x != null); return `<tr data-a="stu" data-n="${s.n}" tabindex="0"><td class="n">${s.n}</td><td>${h(s.name)}</td>${v.map((x, i) => `<td class="n ${x < ts[i].pass ? 'low' : ''}">${nf(x)}</td>`).join('')}${ts.length > 1 ? `<td class="n"><b>${ok.length ? nf(ok.reduce((a, b) => a + b) / ok.length) : '–'}</b></td>` : ''}</tr>`; }).join('')}</tbody></table></div><p class="s" style="margin-top:8px">Toca un nombre para corregirlo o quitarlo. El número de lista se mantiene, porque une a cada estudiante con sus hojas.</p>` : ''}
   <h2>Agregar estudiantes</h2><form id="addS"><label>Uno por línea<textarea id="as_list" rows="4"></textarea></label><div class="row" style="margin-top:12px"><button class="pri">Agregar</button><button type="button" class="lnk" data-a="delC">Eliminar curso</button></div></form>`;
 }
@@ -568,8 +572,8 @@ const act = {
     if (n) done.push(`${n} habilidades`); if (!done.length) return toast('No encontré claves ni tramos para aplicar.');
     t.tags = Array.from({ length: t.nQ }, (_, i) => t.tags[i] || ''); put('t-' + t.id, t); render(); toast('Aplicado: ' + done.join(', '), () => { put('t-' + t.id, old); render(); });
   },
-  pdfB() { const t = T(cur.id); save(`Hoja en blanco ${t.title}.pdf`, OMR.pdf(OMR.sheetPages(t, { logo: logoOf(t.logo) }))); },
-  pdfN() { const t = T(cur.id), c = C(cidOf(t)), alt = $('#altF')?.checked, logo = logoOf(t.logo); save(`Hojas ${c.name} ${t.title}.pdf`, OMR.pdf(c.students.flatMap((s, i) => OMR.sheetPages(t, { logo, n: s.n, name: s.name, course: c.name, courseCode: c.code, form: t.forms > 1 && alt ? i % t.forms : null })))); },
+  pdfB() { const t0 = T(cur.id), t = conCurso(t0, C(cidOf(t0))); save(`Hoja en blanco ${t.title}.pdf`, OMR.pdf(OMR.sheetPages(t, { logo: logoOf(t.logo) }))); },
+  pdfN() { const t0 = T(cur.id), c = C(cidOf(t0)), t = conCurso(t0, c), alt = $('#altF')?.checked, logo = logoOf(t.logo); save(`Hojas ${c.name} ${t.title}.pdf`, OMR.pdf(c.students.flatMap((s, i) => OMR.sheetPages(t, { logo, n: s.n, name: s.name, course: c.name, courseCode: c.code, form: t.forms > 1 && alt ? i % t.forms : null })))); },
   addDev() { if (document.querySelectorAll('.dv').length > 5) return toast('El máximo es 6 preguntas de desarrollo.'); $('#devs').insertAdjacentHTML('beforeend', devRow({ name: '', max: 4, esp: 8, rub: '' })); },
   noLogo() { $('#f_logo').value = ''; $('#logoB').innerHTML = logoBox(''); },
   addIt() { $('#its').insertAdjacentHTML('beforeend', itRow({ id: uid(), type: 'vf', n: 10, opt: 2 })); },
@@ -584,7 +588,7 @@ const act = {
   dupT() { const t = clone(T(cur.id)), u = tests().map(x => x.code); t.id = uid(); t.at = Date.now(); t.title = 'Copia de ' + t.title; do t.code = 1 + Math.floor(Math.random() * 4094); while (u.includes(t.code)); put('t-' + t.id, t); location.hash = `p-${t.id}-ajustes`; setTimeout(() => toast('Prueba duplicada, sin resultados'), 60); },
   async delT() { const t = T(cur.id); if (!await ask(`Se eliminará «${t.title}» con todos sus resultados. No se puede deshacer.`, 'Eliminar prueba')) return; Object.keys(docs).filter(i => i.startsWith(`r-${t.id}-`)).forEach(del); del('t-' + t.id); location.hash = 'pruebas'; },
   async delC() { const c = C(cur.id), ts = tests().filter(t => t.courses.includes(c.id)); if (!await ask(`Se eliminará ${c.name}${ts.length ? ` y sus resultados en ${ts.length} ${ts.length === 1 ? 'prueba' : 'pruebas'}` : ''}. No se puede deshacer.`, 'Eliminar curso')) return; ts.forEach(t => { if (get(`r-${t.id}-${c.id}`)) del(`r-${t.id}-${c.id}`); put('t-' + t.id, { ...t, courses: t.courses.filter(x => x !== c.id) }); }); del('c-' + c.id); location.hash = 'cursos'; },
-  renC() { const c = C(cur.id); dlg.innerHTML = `<form id="renF"><label>Nombre del curso<input id="ren" required maxlength="20" value="${h(c.name)}"></label><div class="row" style="margin-top:12px"><button class="pri">Guardar</button><button type="button" data-a="closeD">Cancelar</button></div></form>`; dlg.showModal(); },
+  renC() { const c = C(cur.id); dlg.innerHTML = `<form id="renF"><div class="grid g2"><label>Nombre del curso<input id="ren" required maxlength="20" value="${h(c.name)}"></label>${coleBox(c.cole, c.logo)}</div>${courses().length > 1 ? '<label class="ck" style="margin-top:8px"><input type="checkbox" id="c_all"> Usar este establecimiento y logo en todos mis cursos</label>' : ''}<div class="row" style="margin-top:12px"><button class="pri">Guardar</button><button type="button" data-a="closeD">Cancelar</button></div></form>`; dlg.showModal(); },
   stu(b) { const s = C(cur.id).students.find(x => x.n === +b.dataset.n); dlg.innerHTML = `<form id="stuF" data-n="${s.n}"><label>Estudiante N° ${s.n}<input id="stN" required maxlength="60" value="${h(s.name)}"></label><div class="row" style="margin-top:12px"><button class="pri">Guardar</button><button type="button" data-a="closeD">Cancelar</button><button type="button" class="lnk" data-a="delS" data-n="${s.n}">Quitar del curso</button></div></form>`; dlg.showModal(); },
   async delS(b) {
     const c = clone(C(cur.id)), n = +b.dataset.n; if (!await ask('Se quitará de la lista y se borrarán sus resultados.', 'Quitar')) return;
@@ -605,7 +609,7 @@ const chg = {
   sc(e) { const s = scans.find(x => x.id === e.dataset.s); s.c = e.value; s.st = 'who'; drawScans(); },
   sn(e) { const s = scans.find(x => x.id === e.dataset.s); if (!e.value || !s.c) return; s.n = +e.value; const old = results(T(s.tid), s.c).find(x => x.n === s.n); if (old && old.a !== s.r.a) s.st = 'dup'; else store(s); drawScans(); },
   edd(e) { const m = T(cur.id).dev[+e.dataset.i].max; ed.r.d[+e.dataset.i] = e.value === '' ? null : Math.min(m, Math.max(0, num(e.value, 0))); drawEd(); },
-  async logo(e) { if (!e.files[0]) return; try { const id = await addLogo(e.files[0]); if (!$('#f_logo')) return; $('#f_logo').value = id; $('#logoB').innerHTML = logoBox(id); toast('Logo cargado. Guarda la prueba para usarlo.'); } catch { toast('No se pudo abrir esa imagen. Prueba con un PNG o JPG.'); } e.value = ''; },
+  async logo(e) { if (!e.files[0]) return; try { const id = await addLogo(e.files[0]); if (!$('#f_logo')) return; $('#f_logo').value = id; $('#logoB').innerHTML = logoBox(id); toast('Logo cargado. Guarda los cambios para usarlo.'); } catch { toast('No se pudo abrir esa imagen. Prueba con un PNG o JPG.'); } e.value = ''; },
   ity(e) { const b = e.closest('.it'), g = c => b.querySelector(c), ty = e.value; b.outerHTML = itRow({ id: b.dataset.id, type: ty, n: ty === 'sec' ? 5 : ty === 'par' ? Math.min(10, g('.in').value) : g('.in').value, opt: ty === 'par' ? 5 : 4, title: g('.ti').value }); },
   dq(e) { const t = T(cur.id), i = +e.dataset.i, m = t.dev[i].max, r = clone(results(t, e.dataset.k).find(x => x.n === +e.dataset.n)); r.d = t.dev.map((_, j) => r.d?.[j] ?? null); r.d[i] = e.value === '' ? null : Math.min(m, Math.max(0, num(e.value, 0))); e.value = r.d[i] ?? ''; putRes(t, e.dataset.k, r.n, r); },
   pts(e) { const t = clone(T(cur.id)); t.pts = Array.from({ length: t.nQ }, (_, i) => t.pts[i] ?? 1); t.pts[+e.dataset.q] = Math.max(0, num(e.value, 1)); put('t-' + t.id, t); },
@@ -628,9 +632,9 @@ document.addEventListener('change', e => { const t = e.target; if (t.id === 'fot
 document.addEventListener('submit', e => {
   e.preventDefault(); const f = e.target;
   if (f.id === 'cfg') submitCfg(f);
-  if (f.id === 'newC') { const c = { id: uid(), code: freeCode(), name: $('#nc_name').value.trim(), students: parseList($('#nc_list').value) }; put('c-' + c.id, c); location.hash = 'c-' + c.id; setTimeout(() => toast(`Curso guardado con ${c.students.length} estudiantes`), 60); }
+  if (f.id === 'newC') { const c = { id: uid(), code: freeCode(), name: $('#nc_name').value.trim(), cole: $('#c_cole').value.trim(), logo: $('#f_logo').value, students: parseList($('#nc_list').value) }; put('c-' + c.id, c); location.hash = 'c-' + c.id; setTimeout(() => toast(`Curso guardado con ${c.students.length} estudiantes`), 60); }
   if (f.id === 'addS') { const c = clone(C(cur.id)), n = c.students.length; c.students = parseList($('#as_list').value, c.students); put('c-' + c.id, c); render(); toast(`${c.students.length - n} estudiantes agregados`); }
-  if (f.id === 'renF') { put('c-' + cur.id, { ...C(cur.id), name: $('#ren').value.trim() }); dlg.close(); render(); }
+  if (f.id === 'renF') { const x = { cole: $('#c_cole').value.trim(), logo: $('#f_logo').value }, all = $('#c_all')?.checked; put('c-' + cur.id, { ...C(cur.id), ...x, name: $('#ren').value.trim() }); if (all) courses().filter(c => c.id !== cur.id).forEach(c => put('c-' + c.id, { ...c, ...x })); dlg.close(); render(); toast(all ? 'Cambios guardados en todos tus cursos' : 'Curso guardado'); }
   if (f.id === 'stuF') { const c = clone(C(cur.id)); c.students.find(s => s.n === +f.dataset.n).name = $('#stN').value.trim(); put('c-' + c.id, c); dlg.close(); render(); }
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden && stream) stopCam(); });
