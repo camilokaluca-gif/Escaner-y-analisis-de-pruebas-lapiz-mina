@@ -28,7 +28,7 @@ const toBits = (v, n) => Array.from({ length: n }, (_, i) => (v >> (n - 1 - i)) 
 const toNum = b => b.reduce((a, x) => a * 2 + x, 0);
 function layoutHash(t) {
   let h = 7;
-  for (const c of (t.items ? ['v2', t.forms, ...t.items.map(i => i.type + i.n + '/' + i.opt), hasDevB(t) ? 'b' : '', ...t.dev.map(d => [d.max, d.esp, wrap(d.name || '', 10, 470).length])] : [t.nQ, t.nOpt, t.forms, ...t.dev.map(d => d.max)]).join(',')) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  for (const c of (t.items ? ['v2', t.forms, ...t.items.map(i => i.type + i.n + '/' + i.opt + (i.just ? 'j' + i.just : '')), hasDevB(t) ? 'b' : '', ...t.dev.map(d => [d.max, d.esp, wrap(d.name || '', 10, 470).length])] : [t.nQ, t.nOpt, t.forms, ...t.dev.map(d => d.max)]).join(',')) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return (h ^ (h >>> 5) ^ (h >>> 11)) & 31;
 }
 function encode(test, courseCode) {
@@ -71,24 +71,26 @@ const devBlock = d => wrap(d.name || 'Desarrollo', 10, 470).length * 13 + (d.esp
 function layout2(t, rows, row) {
   const HEAD = 20, SEP = 6, top = 134, devH = hasDevB(t) ? 20 + t.dev.length * 17 : 0, floor = 724 - devH;
   const wr = t.dev.filter(d => d.esp), wrH = wr.length ? 22 + wr.reduce((a, d) => a + devBlock(d), 0) : 0;
-  const maxC = i => Math.min(5, Math.max(1, Math.floor(484 / (32 + i.opt * GAP))));
+  const JH = i => i.just ? i.just * LH + 2 : 0; // alto fijo por pregunta cuando lleva renglones para justificar
+  const maxC = i => i.just ? 1 : Math.min(5, Math.max(1, Math.floor(484 / (32 + i.opt * GAP))));
   const plan = avail => {
     const c = t.items.map(() => 1), nr = () => t.items.map((it, i) => Math.ceil(it.n / c[i]));
-    const h = rh => t.items.length * (HEAD + SEP) + nr().reduce((a, n) => a + n * rh, 0);
+    const h = rh => t.items.length * (HEAD + SEP) + nr().reduce((a, n, i) => a + n * (JH(t.items[i]) || rh), 0);
     while (h(19) > avail) {
       let b = -1; nr().forEach((n, i) => { if (c[i] < maxC(t.items[i]) && n > 1 && (b < 0 || n > nr()[b])) b = i; });
       if (b < 0) break; c[b]++;
     }
-    return { c, rh: Math.min(21, (avail - t.items.length * (HEAD + SEP)) / nr().reduce((a, n) => a + n, 0)) };
+    const rest = nr().reduce((a, n, i) => a + (t.items[i].just ? 0 : n), 0), left = avail - h(0);
+    return { c, rh: rest ? Math.min(21, left / rest) : left < 0 ? 0 : 21 };
   };
   let front = wrH > 0, pl = plan(floor - top - wrH);
   if (!front || pl.rh < 17) { front = false; pl = plan(floor - top); }
   const { c, rh } = pl, heads = []; let y = top, q = 0;
   t.items.forEach((it, s) => {
     heads.push({ s, y: y + 12 }); y += HEAD;
-    const per = Math.ceil(it.n / c[s]), cw = 484 / c[s];
-    for (let i = 0; i < it.n; i++, q++) row('q', q, 64 + Math.floor(i / per) * cw + 24 + GAP / 2, y + (i % per) * rh + rh / 2, it.opt);
-    y += per * rh + SEP;
+    const per = Math.ceil(it.n / c[s]), cw = 484 / c[s], H = JH(it) || rh;
+    for (let i = 0; i < it.n; i++, q++) row('q', q, 64 + Math.floor(i / per) * cw + 24 + GAP / 2, y + (i % per) * H + (it.just ? LH : rh) / 2, it.opt);
+    y += per * H + SEP;
   });
   if (hasDevB(t)) t.dev.forEach((d, i) => row('dev', i, 350, floor + 20 + i * 17 + 8, Math.min(10, d.max) + 1));
   return { rows, devY: floor, rh, heads, front, endY: y, over: rh < 14.8 };
@@ -126,6 +128,7 @@ function sheetOps(t, o = {}) {
   if (t.forms > 1) text('Forma', 360, 111, 7.5, { b: 1 });
   for (const { s, y } of lay.heads || []) { const it = t.items[s]; text(`${t.items.length > 1 ? ROMAN[s] + '. ' : ''}${it.title || TYPES[it.type].title}`, 66, y, 9.5, { b: 1, max: 480 }); }
   if (lay.front) writing(ops, t.dev.filter(d => d.esp), lay.endY + 4, t);
+  if (!lay.front && t.items && t.dev.some(d => d.esp)) text('El desarrollo se responde al reverso de esta hoja', 306, 735, 8.5, { b: 1, a: 'c' });
   if (hasDevB(t)) {
     line(64, lay.devY + 5, 548, lay.devY + 5);
     text(t.items ? 'Puntaje de desarrollo: lo marca el profesor o profesora' : 'Desarrollo: esta parte la marca el profesor o profesora', 66, lay.devY + 16, 8, { b: 1 });
@@ -133,6 +136,8 @@ function sheetOps(t, o = {}) {
   for (const r of lay.rows) {
     const [x0, y] = r.b[0];
     if (r.kind === 'q') text(r.i + 1, x0 - 13, y + 3.2, 9, { b: 1, a: 'r' });
+    if (r.kind === 'q') for (let j = 0; j < (Q[r.i].it.just || 0); j++) line(r.b.at(-1)[0] + 16, y + 7 + j * LH, Q[r.i].it.jp && !j ? 506 : 548, y + 7 + j * LH, .6);
+    if (r.kind === 'q' && Q[r.i].it.just && Q[r.i].it.jp) { rect(512, y - 6, 36, 14, .93); text('/ ' + String(Q[r.i].it.jp).replace('.', ','), 544, y + 4, 8, { a: 'r' }); } // aquí anota el puntaje quien corrige
     if (r.kind === 'dev') text(t.dev[r.i].name || 'Pregunta ' + (r.i + 1), 66, y + 3, 9, { max: 265 });
     r.b.forEach(([x, by], k) => {
       let f = 0;
@@ -414,23 +419,27 @@ function nota(p, max, t) {
   const n = x < e ? t.nmin + (t.pass - t.nmin) * x / e : e >= 1 ? t.nmax : t.pass + (t.nmax - t.pass) * (x - e) / (1 - e);
   return Math.round((n + 1e-9) * 10) / 10;
 }
+/* ¿La respuesta marcada (A = V, B = F) necesita que alguien revise su justificación? */
+const needJ = (it, a) => !!(it?.just && it.jp && (a === 'B' || it.jr === 'T' && a === 'A'));
 function grade(t, r) {
   const key = t.keys[r.f] || t.keys[0] || [];
-  let p = 0, max = 0, good = 0, bad = 0, om = 0, noKey = 0; const st = [], tags = {};
+  let p = 0, max = 0, good = 0, bad = 0, om = 0, noKey = 0, pj = 0, just = 0; const st = [], tags = {}, Q = t.items ? qinfo(t) : [];
   for (let q = 0; q < t.nQ; q++) {
     const k = key[q] || '', v = t.pts[q] ?? 1, a = r.a[q] || '-';
     if (k === '*') { st.push('x'); continue; }
     if (!k) { st.push('?'); noKey++; continue; }
-    max += v;
-    const ok = k.includes(a);
-    if (ok) { p += v; good++; } else if (a === '-') om++; else { bad++; p -= v * (t.pen || 0); }
+    // con justificación: la verdadera bien marcada lleva el puntaje completo; la falsa espera el puntaje que anota el docente
+    const it = Q[q]?.it, jp = it?.just && it.jp || 0; max += v + jp;
+    const ok = k.includes(a), mano = needJ(it, a) && ok; let j = ok ? jp : 0;
+    if (mano) { const x = r.j?.[q]; if (x == null) pj++; j = Math.min(jp, x || 0); just += j; }
+    if (ok) { p += v + j; good++; } else if (a === '-') om++; else { bad++; p -= v * (t.pen || 0); }
     st.push(ok ? 'ok' : a === '-' ? 'om' : 'no');
-    const g = t.tags[q]; if (g) { const z = tags[g] ??= [0, 0]; z[1] += v; if (ok) z[0] += v; }
+    const g = t.tags[q]; if (g) { const z = tags[g] ??= [0, 0]; z[1] += v + jp; if (ok) z[0] += v + j; }
   }
-  p = Math.max(0, p); let pend = 0;
-  t.dev.forEach((d, i) => { if (!d.max) return; max += d.max; const v = r.d?.[i]; if (v == null) pend++; else p += v; });
+  p = Math.max(0, p); let pd = 0;
+  t.dev.forEach((d, i) => { if (!d.max) return; max += d.max; const v = r.d?.[i]; if (v == null) pd++; else p += v; });
   p = Math.round(p * 100) / 100;
-  return { p, max, good, bad, om, noKey, pend, st, tags, nota: nota(p, max, t), pct: max ? p / max : 0 };
+  return { p, max, good, bad, om, noKey, pend: pd + pj, pd, pj, just, st, tags, nota: nota(p, max, t), pct: max ? p / max : 0 };
 }
-G.OMR = { TYPES, INSTR, itemsOf, qinfo, hasDevB, sheetPages, PW, PH, L, R, layout, layoutHash, sheetOps, pdf, paint, toGray, findMarkers, read, rectify, mapPt, nota, grade, encode, decode };
+G.OMR = { TYPES, INSTR, itemsOf, qinfo, hasDevB, sheetPages, PW, PH, L, R, layout, layoutHash, sheetOps, pdf, paint, toGray, findMarkers, read, rectify, mapPt, nota, grade, needJ, encode, decode };
 })(globalThis);

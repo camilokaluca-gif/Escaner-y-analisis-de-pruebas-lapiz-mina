@@ -106,10 +106,10 @@ const courseSel = (t, cid, all) => `<label>Curso<select id="cursoSel" data-c="cu
 const logoOf = id => { const g = id && get('g-' + id); return g && /^[A-Za-z0-9+/=]+$/.test(g.d) && g.w > 0 && g.h > 0 ? g : null; };
 async function loadImg(src) { const i = new Image(); i.src = src; await i.decode(); return i; }
 async function logoEl(id) { const g = logoOf(id); if (!g) return null; try { return { ...g, el: await loadImg('data:image/jpeg;base64,' + g.d) }; } catch { return null; } }
-async function addLogo(file) {
+async function addLogo(file, mw = 480, mh = 320) {
   const u = URL.createObjectURL(file);
   try {
-    const i = await loadImg(u), W = i.naturalWidth || 300, H = i.naturalHeight || 300, k = Math.min(1, 480 / W, 320 / H), c = document.createElement('canvas');
+    const i = await loadImg(u), W = i.naturalWidth || 300, H = i.naturalHeight || 300, k = Math.min(1, mw / W, mh / H), c = document.createElement('canvas');
     c.width = Math.max(1, Math.round(W * k)); c.height = Math.max(1, Math.round(H * k));
     const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.imageSmoothingQuality = 'high'; x.drawImage(i, 0, 0, c.width, c.height);
     const d = c.toDataURL('image/jpeg', .9).split(',')[1]; let n = 5381; for (let j = 0; j < d.length; j++) n = (n * 33 ^ d.charCodeAt(j)) >>> 0;
@@ -128,11 +128,13 @@ const cidOf = t => t.courses.includes(selCourse) && C(selCourse) ? selCourse : t
 function route() { const p = (location.hash.slice(1) || 'pruebas').split('-'); return { v: p[0], id: p[1], tab: p[2] }; }
 function render() {
   const r = route(); if (stream && !(r.v === 'p' && r.tab === 'escanear')) stopCam();
-  cur = r;
+  cur = r; const fr = $('#elab'), enEd = r.v === 'p' && r.tab === 'elaborar' && T(r.id)?.ev;
+  if (fr) { if (enEd && fr.dataset.id === r.id && get('e-' + r.id)) { $('#edT').textContent = T(r.id).title; fr.contentWindow.abrir?.(); return sync(); } try { fr.contentWindow.flush?.(); } catch {} }
+  document.body.classList.toggle('ed', !!enEd);
   const nav = r.v === 'p' ? 'pruebas' : r.v === 'c' ? 'cursos' : r.v;
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.n === nav));
   let html;
-  if (r.v === 'p' && T(r.id)) html = vTest(T(r.id), r.tab || 'escanear');
+  if (r.v === 'p' && T(r.id)) html = vTest(T(r.id), r.tab || (T(r.id).ev && !hayPauta(T(r.id)) ? 'elaborar' : 'escanear'));
   else if (r.v === 'c' && C(r.id)) html = vCourse(C(r.id));
   else if (r.v === 'cursos') html = vCourses();
   else if (r.v === 'datos') html = vData();
@@ -149,22 +151,27 @@ function vHome() {
   return `<div class="row sp"><h1>Pruebas</h1><button class="pri" data-a="newTest">Crear una prueba</button></div>
   <ul class="list">${ts.map(t => {
     const cs = t.courses.map(C).filter(Boolean), tot = cs.reduce((a, c) => a + c.students.length, 0), rs = cs.flatMap(c => results(t, c.id));
-    const ns = rs.map(r => OMR.grade(t, r).nota).filter(x => x != null), hasKey = t.keys.some(k => k.some(Boolean));
-    return `<li><a class="item" href="#p-${t.id}-${hasKey ? (rs.length ? 'resultados' : 'escanear') : 'pauta'}"><div><b>${h(t.title)}</b><br><span class="s">${h([t.subject, cs.map(c => c.name).join(', '), t.date.split('-').reverse().join('-')].filter(Boolean).join(' · '))}<br>${hasKey ? `${rs.length} de ${tot} corregidas` : 'Falta la pauta'}</span></div>${ns.length ? `<span class="big" title="Promedio">${nf(ns.reduce((a, b) => a + b) / ns.length)}</span>` : ''}</a></li>`;
+    const ns = rs.map(r => OMR.grade(t, r).nota).filter(x => x != null), hasKey = hayPauta(t);
+    return `<li><a class="item" href="#p-${t.id}-${hasKey ? (rs.length ? 'resultados' : t.ev ? 'elaborar' : 'escanear') : t.ev ? 'elaborar' : 'pauta'}"><div><b>${h(t.title)}</b><br><span class="s">${h([t.subject, cs.map(c => c.name).join(', '), t.date.split('-').reverse().join('-')].filter(Boolean).join(' · '))}<br>${hasKey ? `${rs.length} de ${tot} corregidas` : t.ev ? 'En elaboración' : 'Falta la pauta'}</span></div>${ns.length ? `<span class="big" title="Promedio">${nf(ns.reduce((a, b) => a + b) / ns.length)}</span>` : ''}</a></li>`;
   }).join('')}</ul>${T('ejemploprueba') ? '' : '<p style="margin-top:18px"><button data-a="demo">Ver una prueba de ejemplo</button></p>'}`;
 }
 const TABS = [['escanear', 'Escanear'], ['resultados', 'Resultados'], ['analisis', 'Análisis'], ['pauta', 'Pauta'], ['hojas', 'Hojas'], ['ajustes', 'Ajustes']];
+const hayPauta = t => t.keys.some(k => k.some(Boolean)) || !!t.ev && t.dev.some(d => d.max);
+const falta = g => [g.pd && 'desarrollo', g.pj && 'justificación'].filter(Boolean).join(' y ');
 function vTest(t, tab) {
+  const tb = t.ev ? [['elaborar', 'Elaborar'], ...TABS] : TABS;
+  if (t.ev && tab === 'elaborar') return `<div class="row edh"><h1 id="edT">${h(t.title)}</h1><div class="tabs">${tb.map(([k, n]) => `<a href="#p-${t.id}-${k}" class="${k === tab ? 'on' : ''}">${n}</a>`).join('')}</div></div>${get('e-' + t.id) || !t.nQ && !t.dev.length ? `<iframe id="elab" data-id="${t.id}" src="elaborar.html" title="Editor de la prueba"></iframe>` : '<p>Las preguntas de esta prueba aún no llegan desde tu otro equipo. Mantén la app abierta en ambos.</p>'}`;
+  const vacia = t.ev && !t.nQ && !t.dev.length && tab !== 'ajustes';
   return `<h1>${h(t.title)}</h1><p class="s">${h([t.subject, `${t.nQ} preguntas`, t.dev.length ? `${t.dev.length} de desarrollo` : ''].filter(Boolean).join(' · '))}</p>
-  <div class="tabs">${TABS.map(([k, n]) => `<a href="#p-${t.id}-${k}" class="${k === tab ? 'on' : ''}">${n}</a>`).join('')}</div>` + ({ escanear: vScan, resultados: vRes, analisis: vAn, pauta: vKey, hojas: vSheets, ajustes: vCfg }[tab] || vScan)(t);
+  <div class="tabs">${tb.map(([k, n]) => `<a href="#p-${t.id}-${k}" class="${k === tab ? 'on' : ''}">${n}</a>`).join('')}</div>` + (vacia ? `<p>Esta prueba aún no tiene preguntas. <a href="#p-${t.id}-elaborar">Escríbelas en Elaborar</a>.</p>` : ({ escanear: vScan, resultados: vRes, analisis: vAn, pauta: vKey, hojas: vSheets, ajustes: vCfg }[tab] || vScan)(t));
 }
 
 /* ---------- escanear ---------- */
 function vScan(t) {
-  const k = t.keys.some(k => k.some(Boolean));
-  return `${k ? '' : `<div class="box"><b>Falta la pauta.</b> <a href="#p-${t.id}-pauta">Ingrésala</a> o rellena una hoja con las respuestas correctas y escanéala como pauta.</div><br>`}
+  const k = hayPauta(t);
+  return `${k ? '' : t.ev ? `<div class="box"><b>Faltan las respuestas correctas.</b> Márcalas en <a href="#p-${t.id}-elaborar">Elaborar</a>.</div><br>` : `<div class="box"><b>Falta la pauta.</b> <a href="#p-${t.id}-pauta">Ingrésala</a> o rellena una hoja con las respuestas correctas y escanéala como pauta.</div><br>`}
   ${t.courses.some(C) ? '' : `<div class="box">Esta prueba no tiene curso. <a href="#p-${t.id}-ajustes">Asígnale uno en Ajustes</a>.</div><br>`}
-  <div class="grid g2">${t.courses.some(C) ? courseSel(t, cidOf(t)) : ''}<label>Guardar como<select id="modo"><option value="alumno">Respuestas de estudiantes</option><option value="pauta">Pauta de corrección</option></select></label></div>
+  <div class="grid g2">${t.courses.some(C) ? courseSel(t, cidOf(t)) : ''}<label>Guardar como<select id="modo"><option value="alumno">Respuestas de estudiantes</option>${t.ev ? '' : '<option value="pauta">Pauta de corrección</option>'}</select></label></div>
   <div class="row" style="margin-top:14px"><button class="pri" data-a="cam" id="camBtn">Escanear en vivo</button><label class="btn" for="foto">Sacar una foto</label><input type="file" id="foto" accept="image/*" capture="environment" hidden><label class="btn" for="fotos">Subir fotos</label><input type="file" id="fotos" accept="image/*" multiple hidden></div>
   <p class="s" style="margin-top:10px">Deben verse los cuatro cuadros negros de las esquinas. Las hojas con nombre impreso se asignan solas, aunque sean de otro curso de esta prueba.</p>
   <div id="camBox"></div><p id="prog" role="status"></p><div id="scans"></div>`;
@@ -239,11 +246,11 @@ function accept(r) {
   if (t.forms > 1 && !r.formOk) s.form = true;
   scans.unshift(s); scans.slice(25).forEach(x => delete x.img); drawScans();
   const g = OMR.grade(t, s.r);
-  return { msg: s.st === 'who' ? 'Leída. Falta indicar de quién es' : s.st === 'dup' ? `N° ${s.n} ya tenía otra hoja. Revisa abajo` : `${st.name}: ${g.nota == null || g.noKey === t.nQ ? 'guardada' : nf(g.nota)}` };
+  return { msg: s.st === 'who' ? 'Leída. Falta indicar de quién es' : s.st === 'dup' ? `N° ${s.n} ya tenía otra hoja. Revisa abajo` : `${st.name}: ${g.nota == null || t.nQ && g.noKey === t.nQ ? 'guardada' : nf(g.nota)}` };
 }
 function store(s) {
   const t = T(s.tid), old = results(t, s.c).find(x => x.n === s.n);
-  s.r.n = s.n; s.r.d = t.dev.map((_, i) => s.r.d?.[i] ?? old?.d?.[i] ?? null); s.st = 'ok'; putRes(t, s.c, s.n, clone(s.r));
+  s.r.n = s.n; s.r.d = t.dev.map((_, i) => s.r.d?.[i] ?? old?.d?.[i] ?? null); if (old?.j) s.r.j = { ...old.j, ...s.r.j }; s.st = 'ok'; putRes(t, s.c, s.n, clone(s.r));
 }
 function drawScans() {
   const box = $('#scans'); if (!box) return;
@@ -253,7 +260,7 @@ function drawScans() {
     if (s.key) return `<div class="card">${h(s.key)}</div>`;
     const c = C(s.c), st = c?.students.find(x => x.n === s.n), g = OMR.grade(t, s.r), D = `data-s="${s.id}"`;
     const sel = `<div class="grid g2">${t.courses.length > 1 ? `<label>Curso<select data-c="sc" ${D} id="sc${s.id}"><option value="">Elige</option>${t.courses.map(C).filter(Boolean).map(x => opt(x.id, x.name, s.c)).join('')}</select></label>` : ''}<label>Estudiante<select data-c="sn" ${D} id="sn${s.id}"><option value="">Elige</option>${(c?.students || []).map(x => `<option value="${x.n}">${x.n}. ${h(x.name)}</option>`).join('')}</select></label></div>`;
-    return `<div class="card ${s.st !== 'ok' ? 'al' : ''}"><div class="row sp"><div><b>${st && s.st !== 'who' ? h(st.n + '. ' + st.name) : 'Hoja sin estudiante'}</b><br><span class="s">${h([c?.name, t.id !== cur.id ? t.title : '', t.forms > 1 ? 'Forma ' + L[s.r.f] : '', `${g.good} buenas, ${g.bad} malas, ${g.om} omitidas`].filter(Boolean).join(' · '))}${g.pend ? '<br>Falta puntaje de desarrollo' : ''}</span></div><span class="big ${g.nota < t.pass ? 'low' : ''}">${g.noKey === t.nQ ? '' : nf(g.nota)}</span></div>
+    return `<div class="card ${s.st !== 'ok' ? 'al' : ''}"><div class="row sp"><div><b>${st && s.st !== 'who' ? h(st.n + '. ' + st.name) : 'Hoja sin estudiante'}</b><br><span class="s">${h([c?.name, t.id !== cur.id ? t.title : '', t.forms > 1 ? 'Forma ' + L[s.r.f] : '', `${g.good} buenas, ${g.bad} malas, ${g.om} omitidas`].filter(Boolean).join(' · '))}${g.pend ? '<br>Falta puntaje de ' + falta(g) : ''}</span></div><span class="big ${g.nota < t.pass ? 'low' : ''}">${t.nQ && g.noKey === t.nQ ? '' : nf(g.nota)}</span></div>
     ${s.st === 'who' ? `<p>${s.n ? `El N° ${s.n} no está en la lista.` : 'No se leyó el número de lista.'} ¿De quién es?</p><canvas class="crop" data-img="${s.id}" data-r="head"></canvas>${sel}` : ''}
     ${s.st === 'dup' ? `<p>Este estudiante ya tiene una hoja con otras respuestas.</p><canvas class="crop" data-img="${s.id}" data-r="head"></canvas><div class="row"><button data-a="repl" ${D}>Reemplazar la anterior</button></div>O asígnala a otra persona:${sel}` : ''}
     ${s.form ? `<p>No se leyó bien la forma.</p><div class="bb">${[...L.slice(0, t.forms)].map((x, i) => `<button data-a="sform" ${D} data-v="${i}" class="${s.r.f === i ? 'on' : ''}">${x}</button>`).join('')}</div>` : ''}
@@ -273,6 +280,8 @@ function drawScans() {
 const rowsOf = (t, cid) => (cid ? [cid] : t.courses).map(C).filter(Boolean).flatMap(c => {
   const rs = results(t, c.id); return c.students.map(s => { const r = rs.find(x => x.n === s.n); return { c, s, r, g: r && OMR.grade(t, r) }; });
 });
+const conJust = t => OMR.itemsOf(t).some(i => i.just && i.jp);
+const selJ = (v, m, attr) => `<select ${attr}>${opt('', 'Pendiente', v == null ? '' : String(v))}${[...new Set([0, m / 2, m])].map(x => opt(String(x), pt(x), v == null ? '' : String(v))).join('')}</select>`;
 let sort = 'n', find = '';
 function vRes(t) {
   if (!t.courses.some(C)) return `<p>Asigna un curso en <a href="#p-${t.id}-ajustes">Ajustes</a>.</p>`;
@@ -282,9 +291,9 @@ function vRes(t) {
   const o = rows.slice().sort((a, b) => sort === 'nota' ? (b.g?.nota ?? -1) - (a.g?.nota ?? -1) : sort === 'name' ? a.s.name.localeCompare(b.s.name, 'es') : 0);
   return `<div class="grid g2">${courseSel(t, cid, t.courses.length > 1)}<label>Ordenar por<select id="orden" data-c="orden">${opt('n', 'Número de lista', sort)}${opt('name', 'Nombre', sort)}${opt('nota', 'Nota', sort)}</select></label></div>
   ${ns.length ? `<div class="grid g2" style="margin:18px 0"><div class="box"><div class="grid"><div><span class="big">${nf(av)}</span><br>promedio</div><div><span class="big">${pc(ap / ns.length)}</span><br>aprobados (${ap} de ${ns.length})</div><div><span class="big">${nf(Math.min(...ns))} a ${nf(Math.max(...ns))}</span><br>mínima y máxima</div></div></div>${t.nmin === 1 && t.nmax === 7 ? `<div><div class="hist">${bins.map((b, i) => `<div class="${i + 1 >= t.pass ? 'p' : ''}">${b}<i style="height:${b / mx * 100}%"></i>${i === 5 ? '6 a 7' : `${i + 1},0–${i + 1},9`}</div>`).join('')}</div><p class="s">Estudiantes por tramo de nota</p></div>` : ''}</div>` : '<p style="margin-top:16px">Aún no hay hojas corregidas en este curso.</p>'}
-  <div class="row"><button data-a="xls">Exportar a Excel</button><button data-a="rep">Informes individuales en PDF</button>${t.dev.some(d => d.max) ? '<button data-a="devq">Anotar puntajes de desarrollo</button>' : ''}</div>
+  <div class="row"><button data-a="xls">Exportar a Excel</button><button data-a="rep">Informes individuales en PDF</button>${t.dev.some(d => d.max) ? '<button data-a="devq">Anotar puntajes de desarrollo</button>' : ''}${conJust(t) ? '<button data-a="jusq">Anotar justificaciones</button>' : ''}</div>
   <p class="s" style="margin-top:12px">${done.length} de ${rows.length} corregidas. Toca un nombre para ver o cambiar sus respuestas.</p>
-  <table><thead><tr><th class="n">N°</th><th>Estudiante</th><th class="n">B / M / O</th><th class="n">Puntaje</th><th class="n">Nota</th></tr></thead><tbody>${o.map(x => `<tr data-a="open" data-k="${x.c.id}" data-n="${x.s.n}" tabindex="0"><td class="n">${x.s.n}</td><td>${h(x.s.name)}${cid ? '' : `<br><span class="s">${h(x.c.name)}</span>`}${x.r?.dub?.length ? ' <span class="tag">Revisar</span>' : ''}${x.g?.pend ? ' <span class="tag">Falta desarrollo</span>' : ''}</td>${x.r ? `<td class="n">${x.g.good} / ${x.g.bad} / ${x.g.om}</td><td class="n">${pt(x.g.p)} de ${pt(x.g.max)}</td><td class="n ${x.g.nota < t.pass ? 'low' : ''}"><b>${nf(x.g.nota)}</b></td>` : '<td class="n" colspan="3"><span class="s">Sin hoja</span></td>'}</tr>`).join('')}</tbody></table>`;
+  <table><thead><tr><th class="n">N°</th><th>Estudiante</th><th class="n">B / M / O</th><th class="n">Puntaje</th><th class="n">Nota</th></tr></thead><tbody>${o.map(x => `<tr data-a="open" data-k="${x.c.id}" data-n="${x.s.n}" tabindex="0"><td class="n">${x.s.n}</td><td>${h(x.s.name)}${cid ? '' : `<br><span class="s">${h(x.c.name)}</span>`}${x.r?.dub?.length ? ' <span class="tag">Revisar</span>' : ''}${x.g?.pend ? ` <span class="tag">Falta ${falta(x.g)}</span>` : ''}</td>${x.r ? `<td class="n">${x.g.good} / ${x.g.bad} / ${x.g.om}</td><td class="n">${pt(x.g.p)} de ${pt(x.g.max)}</td><td class="n ${x.g.nota < t.pass ? 'low' : ''}"><b>${nf(x.g.nota)}</b></td>` : '<td class="n" colspan="3"><span class="s">Sin hoja</span></td>'}</tr>`).join('')}</tbody></table>`;
 }
 let ed = null;
 function openRes(cid, n) {
@@ -298,7 +307,7 @@ function drawEd() {
   ${t.forms > 1 ? `<div class="row" style="margin:10px 0"><b>Forma</b><span class="bb">${[...L.slice(0, t.forms)].map((x, i) => `<button data-a="edf" data-v="${i}" class="${i === r.f ? 'on' : ''}">${x}</button>`).join('')}</span></div>` : ''}
   ${t.dev.map((d, i) => !d.max ? '' : `<div class="box" style="margin-top:12px"><h3>${h(d.name || 'Desarrollo ' + (i + 1))}</h3><div class="row"><label>Puntaje (máximo ${pt(d.max)})<input id="dev${i}" type="number" inputmode="decimal" min="0" max="${d.max}" step="0.5" value="${r.d[i] ?? ''}" data-c="edd" data-i="${i}"></label>${ai ? `<label class="btn" for="aif${i}">Sugerir puntaje con IA</label><input type="file" id="aif${i}" accept="image/*" data-c="ai" data-i="${i}" hidden>` : ''}</div><div id="air${i}" role="status"></div></div>`).join('')}
   <p class="s" style="margin-top:14px">Borde verde: respuesta correcta. Toca otra burbuja para cambiar la respuesta, o la marcada para dejarla omitida.</p>
-  <div class="qs">${[...Array(t.nQ).keys()].map(q => `${secHead(t, Q[q])}<div class="q ${g.st[q] === 'no' || g.st[q] === 'om' ? 'no' : ''} ${r.dub.includes(q) ? 'dub' : ''}"><b>${q + 1}</b><div>${bubbles(Q[q].lab, r.a[q], k[q] || '', 'eda', `data-q="${q}"`)}${r.a[q] === '*' ? '<span class="s"> Doble</span>' : k[q] === '*' ? '<span class="s"> Anulada</span>' : ''}</div></div>`).join('')}</div>
+  <div class="qs">${[...Array(t.nQ).keys()].map(q => `${secHead(t, Q[q])}<div class="q ${g.st[q] === 'no' || g.st[q] === 'om' ? 'no' : ''} ${r.dub.includes(q) ? 'dub' : ''}"><b>${q + 1}</b><div>${bubbles(Q[q].lab, r.a[q], k[q] || '', 'eda', `data-q="${q}"`)}${r.a[q] === '*' ? '<span class="s"> Doble</span>' : k[q] === '*' ? '<span class="s"> Anulada</span>' : ''}${g.st[q] === 'ok' && OMR.needJ(Q[q].it, r.a[q]) ? `<label class="ju">Justificación ${selJ(r.j?.[q], Q[q].it.jp, `data-c="edj" data-q="${q}"`)}</label>` : ''}</div></div>`).join('')}</div>
   <div class="row" style="margin-top:16px"><button class="pri" data-a="eds">Guardar</button><button data-a="edx">Cerrar sin guardar</button>${ed.isNew ? '' : '<button class="lnk" data-a="edel">Borrar hoja</button>'}</div>`;
   dlg.scrollTop = y;
 }
@@ -338,11 +347,11 @@ function vAn(t) {
 function vKey(t) {
   const f = Math.min(selForm, t.forms - 1), k = t.keys[f] || [], miss = [...Array(t.nQ).keys()].filter(q => !k[q]).length, Q = OMR.qinfo(t);
   return `${t.forms > 1 ? `<div class="grid g2"><label>Forma<select id="formaSel" data-c="forma">${[...Array(t.forms).keys()].map(i => opt(i, 'Forma ' + L[i], f)).join('')}</select></label></div><br>` : ''}
-  <div class="grid g2"><label>Pegar claves en orden<input id="pega" placeholder="${t.items?.length > 1 ? 'Ejemplo: ABCD VFVF 3124' : 'ABCDDACB…'}" autocapitalize="characters" autocomplete="off"></label><label>Habilidades por tramo<input id="tramo" placeholder="1-5 Localizar; 6-12 Interpretar"></label></div>
-  <div class="row" style="margin-top:12px"><button data-a="bulk">Aplicar</button><a class="btn" href="#p-${t.id}-escanear">Escanear la pauta</a></div>
-  <p style="margin-top:14px" id="miss">${miss ? `Faltan ${miss} respuestas.` : 'Pauta completa.'}</p><p class="s">Puedes marcar más de una alternativa si ambas son válidas. Una pregunta anulada no suma ni resta. Los puntos y habilidades son iguales para todas las formas.</p>
+  <div class="grid g2"><label ${t.ev ? 'hidden' : ''}>Pegar claves en orden<input id="pega" placeholder="${t.items?.length > 1 ? 'Ejemplo: ABCD VFVF 3124' : 'ABCDDACB…'}" autocapitalize="characters" autocomplete="off"></label><label>Habilidades por tramo<input id="tramo" placeholder="1-5 Localizar; 6-12 Interpretar"></label></div>
+  <div class="row" style="margin-top:12px"><button data-a="bulk">Aplicar</button>${t.ev ? '' : `<a class="btn" href="#p-${t.id}-escanear">Escanear la pauta</a>`}</div>
+  <p style="margin-top:14px" id="miss">${miss ? `Faltan ${miss} respuestas.` : 'Pauta completa.'}</p><p class="s">${t.ev ? `Esta pauta viene de <a href="#p-${t.id}-elaborar">Elaborar</a>. Lo que cambies aquí solo afecta la corrección; sirve para anular una pregunta o aceptar otra respuesta. ` : ''}Puedes marcar más de una alternativa si ambas son válidas. Una pregunta anulada no suma ni resta. Los puntos y habilidades son iguales para todas las formas.</p>
   <datalist id="hab">${[...new Set(t.tags.filter(Boolean))].map(x => `<option value="${h(x)}">`).join('')}</datalist>
-  ${[...Array(t.nQ).keys()].map(q => `${secHead(t, Q[q])}<div class="q"><b>${q + 1}</b><div class="row" style="gap:6px">${bubbles(Q[q].lab, k[q] || '', '', 'key', `data-q="${q}"`)}<button class="lnk" style="font-size:14px" data-a="anul" data-q="${q}" aria-pressed="${k[q] === '*'}">${k[q] === '*' ? 'Anulada: reactivar' : 'Anular'}</button></div><div class="ex"><input id="p${q}" data-c="pts" data-q="${q}" type="number" inputmode="decimal" min="0" step="0.5" value="${t.pts[q] ?? 1}" aria-label="Puntos de la pregunta ${q + 1}"><input id="g${q}" data-c="tag" data-q="${q}" list="hab" value="${h(t.tags[q] || '')}" placeholder="Habilidad" aria-label="Habilidad de la pregunta ${q + 1}"></div></div>`).join('')}`;
+  ${[...Array(t.nQ).keys()].map(q => `${secHead(t, Q[q])}<div class="q"><b>${q + 1}</b><div class="row" style="gap:6px">${bubbles(Q[q].lab, k[q] || '', '', 'key', `data-q="${q}"`)}<button class="lnk" style="font-size:14px" data-a="anul" data-q="${q}" aria-pressed="${k[q] === '*'}">${k[q] === '*' ? 'Anulada: reactivar' : 'Anular'}</button></div><div class="ex"><input id="p${q}" data-c="pts" data-q="${q}" type="number" inputmode="decimal" min="0" step="0.5" value="${t.pts[q] ?? 1}" ${t.ev ? 'disabled title="Se cambia en Elaborar"' : ''} aria-label="Puntos de la pregunta ${q + 1}"><input id="g${q}" data-c="tag" data-q="${q}" list="hab" value="${h(t.tags[q] || '')}" placeholder="Habilidad" aria-label="Habilidad de la pregunta ${q + 1}"></div></div>`).join('')}`;
 }
 
 /* ---------- hojas ---------- */
@@ -350,10 +359,13 @@ function vSheets(t) {
   const c = C(cidOf(t));
   return `<div class="grid g2" style="align-items:start"><div>${c ? courseSel(t, c.id) : ''}
   ${c ? `<h2>Con el nombre de cada estudiante</h2><p>${c.students.length} hojas de ${h(c.name)}. Al escanearlas se asignan solas.</p>${t.forms > 1 ? '<label class="ck"><input type="checkbox" id="altF" checked> Repartir las formas de manera alternada</label>' : ''}<button class="pri" data-a="pdfN" ${c.students.length ? '' : 'disabled'}>Descargar PDF del curso</button>` : `<p>Asigna un curso en <a href="#p-${t.id}-ajustes">Ajustes</a> para imprimir hojas con nombre.</p>`}
-  <h2>En blanco</h2><p>El estudiante escribe su nombre y rellena su número de lista. Imprime una y fotocopia.</p><button data-a="pdfB">Descargar hoja en blanco</button>
-  <h2>Al imprimir</h2><ul class="st">${OMR.sheetPages(t).length > 1 ? `<li>Cada estudiante usa ${OMR.sheetPages(t).length} páginas. Escanea solo la primera, la que tiene los cuadros negros.</li>` : ''}<li>Papel carta, en tamaño real o ajustado a la página.</li><li>Revisa que salgan completos los cuatro cuadros de las esquinas.</li><li>Lápiz grafito oscuro o pasta azul o negra. El rojo casi no se lee.</li></ul></div>
+  ${t.ev ? `<p style="margin-top:14px">La prueba con sus textos y preguntas se imprime desde <a href="#p-${t.id}-elaborar">Elaborar</a>.</p>` : ''}<h2>En blanco</h2><p>El estudiante escribe su nombre y rellena su número de lista. Imprime una y fotocopia.</p><button data-a="pdfB">Descargar hoja en blanco</button>
+  <h2>Al imprimir</h2><ul class="st">${OMR.sheetPages(t).length > 1 ? `<li>Cada estudiante usa ${OMR.sheetPages(t).length} páginas. Imprime por ambos lados: los círculos quedan adelante y el desarrollo al reverso. Escanea solo el lado que tiene los cuadros negros.</li>` : ''}<li>Papel carta, en tamaño real o ajustado a la página.</li><li>Revisa que salgan completos los cuatro cuadros de las esquinas.</li><li>Lápiz grafito oscuro o pasta azul o negra. El rojo casi no se lee.</li></ul></div>
   <div id="sheets" aria-label="Vista previa de la hoja"></div></div>`;
 }
+/* Al imprimir por ambos lados, cada estudiante debe empezar en una hoja nueva */
+const doble = (t, o) => { const p = OMR.sheetPages(t, o); if (p.length > 2 && p.length % 2) p.push([]); return p; };
+const impreso = t => { if (t.ev && t.imp !== t.fir) put('t-' + t.id, { ...t, imp: t.fir }); };
 async function peek(t) { const box = $('#sheets'); if (!box || !t) return; const k = C(cidOf(t)); t = conCurso(t, k); const logo = await logoEl(t.logo); if (!box.isConnected) return; const s = k?.students[0]; OMR.sheetPages(t, s ? { logo, n: s.n, name: s.name, course: k.name, courseCode: k.code } : { logo }).forEach(o => { const c = document.createElement('canvas'); c.className = 'sheet'; c.style.marginBottom = '12px'; c.width = 1224; c.height = 1584; OMR.paint(c.getContext('2d'), o, 2); box.append(c); }); }
 
 /* ---------- ajustes / nueva prueba ---------- */
@@ -364,10 +376,10 @@ function form(t, isNew) {
   return `<form id="cfg" data-new="${isNew ? 1 : ''}"><div class="grid g2"><label>Nombre de la prueba<input id="f_title" required maxlength="80" value="${h(t.title)}"></label><label>Asignatura<input id="f_subject" maxlength="40" value="${h(t.subject)}"></label><label>Nombre del profesor o profesora<input id="f_prof" maxlength="50" value="${h(t.prof)}"></label><label>Establecimiento<input id="f_cole" maxlength="60" value="${h(t.cole)}"></label><label>Fecha<input id="f_date" type="date" value="${h(t.date)}"></label></div>
   <h2>Logo del establecimiento</h2><p class="s">Si el curso tiene su propio logo o establecimiento, en sus hojas se usan los del curso. Este sirve para los cursos que no tienen. PNG o JPG, ojalá con fondo blanco.</p><input type="hidden" id="f_logo" value="${h(t.logo)}"><input type="file" id="logoF" accept="image/*" data-c="logo" hidden><div class="row" id="logoB">${logoBox(t.logo)}</div>
   <h2>Cursos</h2>${cs.length ? `<div class="row">${cs.map(c => `<label class="ck"><input type="checkbox" name="curso" value="${c.id}" id="fc_${c.id}" ${t.courses.includes(c.id) ? 'checked' : ''}>${h(c.name)}</label>`).join('')}</div>` : '<p class="s">Aún no tienes cursos. Puedes agregarlos después en Cursos.</p>'}
-  <h2>Formato de la hoja</h2>${used ? '<p class="tag">Ya hay hojas corregidas. Si cambias el formato, las hojas impresas dejarán de leerse.</p>' : isNew ? '' : '<p class="s">Si cambias el formato, vuelve a imprimir las hojas.</p>'}
+  ${t.ev ? `<h2>Preguntas</h2><p>Las preguntas, sus puntajes y el desarrollo se editan en <a href="#p-${t.id}-elaborar">Elaborar</a>.</p><input type="hidden" id="f_forms" value="1"><label>Instrucciones de la hoja de respuestas<input id="f_instr" maxlength="135" value="${h(t.instr)}" placeholder="${h(OMR.INSTR)}"></label>` : `<h2>Formato de la hoja</h2>${used ? '<p class="tag">Ya hay hojas corregidas. Si cambias el formato, las hojas impresas dejarán de leerse.</p>' : isNew ? '' : '<p class="s">Si cambias el formato, vuelve a imprimir las hojas.</p>'}
   <p class="s">Agrega un ítem por cada tipo de pregunta. Aparecen en la hoja en este orden y con numeración corrida, hasta 120 preguntas en total.</p><div id="its">${OMR.itemsOf(t).map(itRow).join('')}</div><button type="button" data-a="addIt">Agregar ítem</button>
   <label style="margin-top:14px">Instrucciones de la hoja<input id="f_instr" maxlength="135" value="${h(t.instr)}" placeholder="${h(OMR.INSTR)}"></label><div class="grid" style="margin-top:12px"><label>Formas<select id="f_forms">${[1, 2, 3, 4].map(n => opt(n, n === 1 ? 'Una' : `${n} (A a ${L[n - 1]})`, t.forms)).join('')}</select></label></div>
-  <h2>Preguntas de desarrollo</h2><p class="s">Se imprimen con renglones para responder: bajo las otras preguntas si caben, o en una página aparte. Las corriges a mano y anotas el puntaje en Resultados.</p><div id="devs">${t.dev.map(devRow).join('')}</div><button type="button" data-a="addDev">Agregar pregunta de desarrollo</button><label class="ck"><input type="checkbox" id="f_devB" ${OMR.hasDevB(t) ? 'checked' : ''}> Imprimir también burbujas para que yo marque el puntaje y lo lea la cámara</label>
+  <h2>Preguntas de desarrollo</h2><p class="s">Se imprimen con renglones para responder: bajo las otras preguntas si caben, o en una página aparte. Las corriges a mano y anotas el puntaje en Resultados.</p><div id="devs">${t.dev.map(devRow).join('')}</div><button type="button" data-a="addDev">Agregar pregunta de desarrollo</button><label class="ck"><input type="checkbox" id="f_devB" ${OMR.hasDevB(t) ? 'checked' : ''}> Imprimir también burbujas para que yo marque el puntaje y lo lea la cámara</label>`}
   <h2>Nota</h2><div class="grid"><label>Exigencia (%)<input id="f_exig" type="number" min="1" max="100" value="${t.exig}"></label><label>Nota mínima<input id="f_nmin" type="number" step="0.1" value="${t.nmin}"></label><label>Nota de aprobación<input id="f_pass" type="number" step="0.1" value="${t.pass}"></label><label>Nota máxima<input id="f_nmax" type="number" step="0.1" value="${t.nmax}"></label><label>Descuento por mala<select id="f_pen">${[[0, 'Sin descuento'], [.25, '1/4 de los puntos'], [.3333, '1/3 de los puntos'], [.5, '1/2 de los puntos']].map(([v, n]) => opt(v, n, t.pen)).join('')}</select></label></div>
   <div class="row" style="margin-top:20px"><button class="pri">${isNew ? 'Crear prueba' : 'Guardar cambios'}</button>${isNew ? '<button type="button" data-a="closeD">Cancelar</button>' : '<button type="button" data-a="dupT">Duplicar prueba</button><button type="button" class="lnk" data-a="delT">Eliminar prueba</button>'}</div></form>`;
 }
@@ -382,6 +394,10 @@ async function submitCfg(f) {
   if (lost.length && !await ask('Vas a quitar un curso que ya tiene hojas corregidas. Sus resultados se ocultarán hasta que lo agregues de nuevo.', 'Quitar curso')) return;
   Object.assign(t, { title: v('title').trim() || 'Prueba sin nombre', subject: v('subject').trim(), date: v('date') || today(), prof: v('prof').trim(), cole: v('cole').trim(), logo: v('logo'), instr: v('instr').trim(), courses: sel, forms: +v('forms'), exig: Math.min(100, Math.max(1, num(v('exig'), 60))), nmin: num(v('nmin'), 1), nmax: num(v('nmax'), 7), pass: num(v('pass'), 4), pen: +v('pen') });
   if (!(t.nmin < t.pass && t.pass <= t.nmax)) return toast('La nota de aprobación debe quedar entre la mínima y la máxima.');
+  if (t.ev) {
+    const e = get('e-' + t.id), m = x => ({ ...x, title: t.title, subject: t.subject, prof: t.prof, cole: t.cole, logo: t.logo });
+    put('t-' + t.id, t); if (e) put('e-' + t.id, { ...e, ev: m(e.ev), ...(e.base ? { base: m(e.base) } : {}) }); render(); return toast('Cambios guardados');
+  }
   const its = [...f.querySelectorAll('.it')].map(e => { const type = e.querySelector('.ty').value, n = Math.min(120, Math.max(1, Math.round(num(e.querySelector('.in').value, 1)))); return { id: e.dataset.id === 'undefined' || !e.dataset.id ? 'i0' : e.dataset.id, type, n, opt: type === 'vf' ? 2 : type === 'sec' ? n : +e.querySelector('.io').value, title: e.querySelector('.ti').value.trim() }; });
   if (!its.length) return toast('Agrega al menos un ítem.');
   if (its.length > 8) return toast('El máximo es 8 ítems.');
@@ -454,12 +470,66 @@ function demo() {
 }
 function freeCode() { const u = courses().map(c => c.code); for (let i = 1; i < 128; i++) if (!u.includes(i)) return i; return 0; }
 
+/* ================= Puente con el editor de pruebas (elaborar.html) =================
+   e-<prueba> guarda lo escrito; de ahí se deducen las preguntas, la pauta y los puntajes de t-<prueba>.
+   Si ya hay hojas corregidas y cambia el orden o el formato, la prueba no se toca: se pregunta antes. */
+const imgs = e => e ? [...JSON.stringify(e).matchAll(/"(?:img|logo)":"(\w+)"/g)].map(m => m[1]) : [];
+const hechas = t => t.courses.reduce((a, c) => a + (C(c) ? results(t, c).length : 0), 0);
+const codigo = () => { const u = tests().map(x => x.code); let c; do c = 1 + Math.floor(Math.random() * 4094); while (u.includes(c)); return c; };
+function crearEv(title, cs) {
+  const id = uid(), ult = tests().find(x => x.id !== 'ejemploprueba' && (x.prof || x.cole)) || {}; put('t-' + id, { ...blank(), id, at: Date.now(), ev: 1, code: codigo(), title, courses: cs, items: [], nQ: 0, devB: false, prof: ult.prof || '', cole: ult.cole || '', logo: ult.logo || '', subject: ult.subject || '' });
+  dlg.close(); location.hash = `p-${id}-elaborar`;
+}
+/* Pasa la pauta, puntajes y habilidades a las preguntas nuevas siguiendo la identidad de cada una */
+function derivar(t, hj) {
+  const pos = new Map((t.ids || []).map((x, i) => [x, i])), old = t.keys[0] || [], ek = hj.keys[0], n = { ...t };
+  for (const k of ['title', 'subject', 'prof', 'cole', 'logo', 'items', 'nQ', 'nOpt', 'pts', 'ids', 'dev', 'fir']) n[k] = hj[k];
+  n.keys = [ek.map((k, j) => { const i = pos.get(hj.ids[j]); return i != null && (old[i] === '*' || k === t.ek?.[i] && old[i]) ? old[i] : k; })];
+  n.tags = hj.ids.map(x => t.tags[pos.get(x)] || ''); n.ek = ek; n.forms = 1; n.devB = false; return clone(n);
+}
+/* Lleva las respuestas ya corregidas al orden nuevo */
+function trasladar(t, n) {
+  const Q = OMR.qinfo(t), N = OMR.qinfo(n), pos = new Map((t.ids || []).map((x, i) => [x, i])), dp = new Map(t.dev.map((d, i) => [d.id, i])), l = [];
+  const src = n.ids.map(x => pos.get(x) ?? -1), let2 = (c, i, j) => { const a = Q[i].it.ord, b = N[j].it.ord; if (!a || !b || c === '-' || c === '*') return L.indexOf(c) < N[j].lab.length ? c : '-'; const k = b.indexOf(a[L.indexOf(c)]); return k < 0 ? '-' : L[k]; };
+  for (const c of t.courses) for (const r of results(t, c)) l.push([`r-${t.id}-${c}|${r.n}`, { ...clone(r), a: src.map((i, j) => i < 0 ? '-' : let2(r.a[i] || '-', i, j)).join(''), j: Object.fromEntries(src.flatMap((i, j) => r.j?.[i] != null ? [[j, r.j[i]]] : [])), d: n.dev.map(d => r.d?.[dp.get(d.id)] ?? null), dub: src.flatMap((i, j) => r.dub?.includes(i) ? [j] : []) }]);
+  return l;
+}
+const estadoEv = t => ({ bloq: !!get('e-' + t.id)?.base, n: hechas(t), reimp: !!t.imp && t.imp !== t.fir });
+window.elaborar = {
+  img: id => { const g = logoOf(id); return g ? 'data:image/jpeg;base64,' + g.d : ''; },
+  subir: (f, logo) => logo ? addLogo(f) : addLogo(f, 1400, 1400),
+  datos() {
+    const t = T(cur.id), ult = tests().map(x => x.id !== t.id && get('e-' + x.id)?.ev).find(Boolean);
+    return { ev: get('e-' + t.id)?.ev || null, est: estadoEv(t), fir: t.fir, base: { code: t.code, date: t.date, instr: t.instr }, cursos: t.courses.map(C).filter(Boolean).map(c => ({ id: c.id, name: c.name, cole: c.cole || '', logo: c.logo || '' })), def: { title: t.title === 'Prueba sin nombre' ? '' : t.title, subject: t.subject, prof: t.prof, cole: t.cole, logo: t.logo || '', paper: ult?.paper || 'oficio' } };
+  },
+  guardar(ev, hj) {
+    const id = $('#elab')?.dataset.id, t = id && T(id); if (!t) return {};
+    const e = get('e-' + id), choca = hechas(t) > 0 && t.fir !== hj.fir;
+    put('e-' + id, { id, ev, ...(choca ? { base: e?.base || e?.ev } : {}) });
+    const n = choca ? { ...t, title: hj.title } : derivar(t, hj); if (JSON.stringify(n) !== JSON.stringify(t)) put('t-' + id, n);
+    if (cur.id === id && $('#edT')) $('#edT').textContent = hj.title; return estadoEv(T(id));
+  },
+  copia() {
+    const t = T(cur.id), e = get('e-' + t.id), id = uid(); if (!e?.base) return;
+    const ev = clone({ ...e.ev, title: e.ev.title + ' (copia)' }), n = { ...clone(t), id, at: Date.now(), code: codigo(), title: ev.title, items: [], keys: [[]], nQ: 0, dev: [], fir: '' }; delete n.imp;
+    put('t-' + id, n); put('e-' + id, { id, ev }); put('e-' + t.id, { id: t.id, ev: e.base }); put('t-' + t.id, { ...t, title: e.base.title || t.title }); location.hash = `p-${id}-elaborar`; setTimeout(() => toast('Copia creada. La prueba ya corregida quedó intacta.'), 60);
+  },
+  volver() { const e = get('e-' + cur.id), t = T(cur.id); if (e?.base) { put('e-' + cur.id, { id: cur.id, ev: e.base }); put('t-' + cur.id, { ...t, title: e.base.title || t.title }); } },
+  async forzar(hj) {
+    const t = T(cur.id), e = get('e-' + t.id); if (!e?.base) return false;
+    if (!await ask('Las respuestas ya corregidas se moverán junto con sus preguntas. Las preguntas eliminadas se perderán y las nuevas quedarán omitidas. Las hojas impresas antes de este cambio ya no servirán. Descarga un respaldo antes si tienes dudas.', 'Aplicar a esta prueba')) return false;
+    const n = derivar(t, hj); trasladar(t, n).forEach(([k, v]) => { const [id, x] = k.split('|'); putRes(t, id.split('-')[2], +x, v); }); put('t-' + t.id, n); put('e-' + t.id, { id: t.id, ev: e.ev }); return true;
+  },
+  impreso() { impreso(T(cur.id)); return estadoEv(T(cur.id)); },
+  ir(tab) { location.hash = `p-${cur.id}-${tab}`; }, archivo: save
+};
+
 /* ---------- exportar ---------- */
 function xls(t) {
   if (!window.XLSX) return toast('El módulo de Excel aún se está cargando. Inténtalo en unos segundos.');
-  const cid = selCourse === '*' ? '' : cidOf(t), rows = rowsOf(t, cid), wb = XLSX.utils.book_new(), Q = OMR.qinfo(t), mx = Math.max(...Q.map(i => i.lab.length)), mix = OMR.itemsOf(t).some(i => i.type === 'vf' || i.type === 'sec'), tg = [...new Set(t.tags.slice(0, t.nQ).filter(Boolean))];
+  const cid = selCourse === '*' ? '' : cidOf(t), rows = rowsOf(t, cid), wb = XLSX.utils.book_new(), Q = OMR.qinfo(t), mx = Math.max(0, ...Q.map(i => i.lab.length)), cj = conJust(t), mix = OMR.itemsOf(t).some(i => i.type === 'vf' || i.type === 'sec'), tg = [...new Set(t.tags.slice(0, t.nQ).filter(Boolean))];
   const safe = a => a.map(r => r.map(x => typeof x === 'string' && /^[=+@]/.test(x) ? "'" + x : x)), add = (n, a, w) => { const s = XLSX.utils.aoa_to_sheet(safe(a)); s['!cols'] = w.map(wch => ({ wch })); XLSX.utils.book_append_sheet(wb, s, n); };
-  add('Notas', [['Curso', 'N°', 'Estudiante', 'Forma', 'Buenas', 'Malas', 'Omitidas', ...t.dev.map((d, i) => d.name || 'Desarrollo ' + (i + 1)), 'Puntaje', 'Máximo', '% logro', 'Nota', ...tg.map(x => '% ' + x)], ...rows.map(({ c, s, r, g }) => r ? [c.name, s.n, s.name, L[r.f], g.good, g.bad, g.om, ...t.dev.map((_, i) => r.d?.[i] ?? ''), g.p, g.max, Math.round(g.pct * 1000) / 10, g.nota, ...tg.map(x => g.tags[x] ? Math.round(g.tags[x][0] / g.tags[x][1] * 1000) / 10 : '')] : [c.name, s.n, s.name])], [10, 5, 32]);
+  add('Notas', [['Curso', 'N°', 'Estudiante', 'Forma', 'Buenas', 'Malas', 'Omitidas', ...(cj ? ['Justificación'] : []), ...t.dev.map((d, i) => d.name || 'Desarrollo ' + (i + 1)), 'Puntaje', 'Máximo', '% logro', 'Nota', ...tg.map(x => '% ' + x)], ...rows.map(({ c, s, r, g }) => r ? [c.name, s.n, s.name, L[r.f], g.good, g.bad, g.om, ...(cj ? [g.pj ? 'Pendiente' : g.just] : []), ...t.dev.map((_, i) => r.d?.[i] ?? ''), g.p, g.max, Math.round(g.pct * 1000) / 10, g.nota, ...tg.map(x => g.tags[x] ? Math.round(g.tags[x][0] / g.tags[x][1] * 1000) / 10 : '')] : [c.name, s.n, s.name])], [10, 5, 32]);
   add('Respuestas', [['Curso', 'N°', 'Estudiante', 'Forma', ...[...Array(t.nQ).keys()].map(q => q + 1)], ...t.keys.map((k, f) => ['', '', 'PAUTA', L[f], ...[...Array(t.nQ).keys()].map(q => k[q] === '*' ? 'Anulada' : show(k[q] || '', Q[q]))]), ...rows.filter(x => x.r).map(({ c, s, r }) => [c.name, s.n, s.name, L[r.f], ...[...r.a].map((a, q) => a === '-' ? '' : a === '*' ? 'Doble' : show(a, Q[q]))])], [10, 5, 32]);
   const q = [['Forma', 'Pregunta', 'Clave', 'Habilidad', '% logro', 'Discriminación', ...[...L.slice(0, mx)].map((c, i) => mix ? 'Opción ' + (i + 1) : c), 'Doble', 'Omitida']];
   for (let f = 0; f < t.forms; f++) for (const x of analysis(t, cid, f).it) q.push([L[f], x.q + 1, x.key === '*' ? 'Anulada' : show(x.key, x.i), t.tags[x.q] || '', x.key === '*' ? '' : Math.round(x.p * 1000) / 10, x.disc == null || x.key === '*' ? '' : Math.round(x.disc * 100) / 100, ...Array.from({ length: mx }, (_, i) => i < x.i.lab.length ? x.dist[i][1] : ''), ...x.dist.slice(-2).map(d => d[1])]);
@@ -473,10 +543,11 @@ function reports(t) {
     const Q = OMR.qinfo(t), o = [], tx = (s, x, y, z = 10, k = {}) => o.push({ t: 'text', s: String(s), x, y, z, g: 0, ...k }); let y = 60;
     tx(t.title, 50, y, 18, { b: 1, max: 400 }); tx(nf(g.nota), 562, y + 14, 34, { b: 1, a: 'r' });
     tx([t.subject, c.name, t.date.split('-').reverse().join('-')].filter(Boolean).join('  ·  '), 50, y += 18, 10, { g: .35 }); tx(`${s.n}. ${s.name}`, 50, y += 26, 13, { b: 1, max: 400 });
-    tx(`${pt(g.p)} de ${pt(g.max)} puntos (${pc(g.pct)}). Buenas: ${g.good}. Malas: ${g.bad}. Omitidas: ${g.om}.${g.pend ? ' Falta puntaje de desarrollo: nota provisoria.' : ''}`, 50, y += 18);
+    tx(`${pt(g.p)} de ${pt(g.max)} puntos (${pc(g.pct)}). Buenas: ${g.good}. Malas: ${g.bad}. Omitidas: ${g.om}.${g.pend ? ' Falta puntaje de ' + falta(g) + ': nota provisoria.' : ''}`, 50, y += 18);
     y += 14; Object.entries(g.tags).forEach(([n, v]) => { const p = v[0] / v[1]; tx(n, 50, y += 17, 10, { max: 200 }); o.push({ t: 'rect', x: 260, y: y - 8, w: 240, h: 9, g: .88 }); if (p) o.push({ t: 'rect', x: 260, y: y - 8, w: 240 * p, h: 9, g: .2 }); tx(pc(p), 562, y, 10, { a: 'r' }); });
     t.dev.forEach((d, i) => d.max && tx(`${d.name || 'Desarrollo ' + (i + 1)}: ${r.d?.[i] == null ? 'pendiente' : pt(r.d[i]) + ' de ' + d.max}`, 50, y += 17, 10, { max: 500 }));
-    tx('Respuestas (marcada / correcta)', 50, y += 30, 11, { b: 1 }); const k = t.keys[r.f] || [], per = Math.ceil(t.nQ / 4), rh = Math.min(16, (750 - y) / per);
+    if (conJust(t)) tx(`Justificaciones revisadas a mano: ${g.pj ? g.pj + (g.pj === 1 ? ' pendiente' : ' pendientes') : pt(g.just) + ' puntos'}`, 50, y += 17);
+    if (t.nQ) tx('Respuestas (marcada / correcta)', 50, y += 30, 11, { b: 1 }); const k = t.keys[r.f] || [], per = Math.max(1, Math.ceil(t.nQ / 4)), rh = Math.min(16, (750 - y) / per);
     for (let q = 0; q < t.nQ; q++) { const a = r.a[q], st = g.st[q]; tx(`${q + 1}.  ${a === '-' ? 'omitida' : a === '*' ? 'doble' : show(a, Q[q])}${st === 'x' ? '  anulada' : st === 'ok' ? '  bien' : ' / ' + show(k[q] || '?', Q[q])}`, 50 + Math.floor(q / per) * 130, y + 18 + (q % per) * rh, Math.min(10, rh - 1), { b: st === 'no' || st === 'om' ? 1 : 0 }); }
     pages.push(o);
   });
@@ -485,7 +556,9 @@ function reports(t) {
 
 /* ================= Eventos ================= */
 const act = {
-  newTest() { dlg.innerHTML = '<h1>Nueva prueba</h1><br>' + form({ ...blank(), prof: tests().find(x => x.prof)?.prof || '', cole: tests().find(x => x.cole)?.cole || '', logo: tests().find(x => x.logo)?.logo || '', courses: courses().length === 1 ? [courses()[0].id] : [] }, true); dlg.showModal(); dlg.scrollTop = 0; },
+  newTest() { dlg.innerHTML = `<h1>Nueva prueba</h1><div class="grid g2" style="margin:16px 0"><button class="op" data-a="newEv"><b>Elaborar la prueba completa</b><span>Escribe textos y preguntas. La hoja de respuestas y la pauta se arman solas.</span></button><button class="op" data-a="newSheet"><b>Solo la hoja de respuestas</b><span>Ya tienes la prueba hecha en Word o en papel.</span></button></div><button type="button" data-a="closeD">Cancelar</button>`; if (!dlg.open) dlg.showModal(); },
+  newEv() { const cs = courses(); dlg.innerHTML = `<form id="evF"><h1>Elaborar una prueba</h1><br><label>Nombre de la prueba<input id="ev_t" required maxlength="80" placeholder="Comprensión de lectura: narración"></label>${cs.length ? `<h3 style="margin-top:16px">Cursos</h3><div class="row">${cs.map(c => `<label class="ck"><input type="checkbox" name="curso" value="${c.id}" ${cs.length === 1 ? 'checked' : ''}>${h(c.name)}</label>`).join('')}</div>` : ''}<div class="row" style="margin-top:18px"><button class="pri">Empezar a escribir</button><button type="button" data-a="closeD">Cancelar</button></div></form>`; $('#ev_t').focus(); },
+  newSheet() { dlg.innerHTML = '<h1>Nueva prueba</h1><br>' + form({ ...blank(), prof: tests().find(x => x.prof)?.prof || '', cole: tests().find(x => x.cole)?.cole || '', logo: tests().find(x => x.logo)?.logo || '', courses: courses().length === 1 ? [courses()[0].id] : [] }, true); if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0; },
   closeD() { dlg.close(); }, demo,
   cam() { stream ? stopCam() : startCam(); },
   repl(b) { const s = scans.find(x => x.id === b.dataset.s), t = T(s.tid), old = clone(results(t, s.c).find(x => x.n === s.n)); store(s); drawScans(); toast('Hoja reemplazada', () => { putRes(t, s.c, s.n, old); s.st = 'dup'; drawScans(); }); },
@@ -505,7 +578,7 @@ const act = {
   async edel() { if (!await ask('Se borrarán las respuestas y la nota de este estudiante en esta prueba.', 'Borrar hoja')) return; putRes(T(cur.id), ed.cid, ed.n, null); dlg.close(); render(); },
   xls() { xls(T(cur.id)); }, rep() { reports(T(cur.id)); },
   key(b) { const q = +b.dataset.q; setKey(q, k => { k = k === '*' ? '' : k; return k.includes(b.dataset.v) ? k.replace(b.dataset.v, '') : [...k + b.dataset.v].sort().join(''); }); },
-  anul(b) { setKey(+b.dataset.q, k => k === '*' ? '' : '*'); },
+  anul(b) { setKey(+b.dataset.q, k => k === '*' ? T(cur.id).ek?.[+b.dataset.q] || '' : '*'); },
   bulk() {
     const t = clone(T(cur.id)), f = Math.min(selForm, t.forms - 1), old = clone(t), tr = $('#tramo').value, Q = OMR.qinfo(t), s = []; let done = [];
     for (const c of $('#pega').value.toUpperCase()) { if (!/[A-Z\d]/.test(c)) continue; const i = Q[s.length]; if (i && i.it.type !== 'sec' && /\d/.test(c)) continue; const k = i ? i.lab.indexOf(c) : 0; if (k < 0) return toast(`La clave «${c}» no sirve para la pregunta ${s.length + 1}, que admite ${i.lab.join(', ')}. No cambié nada.`); s.push(L[k]); }
@@ -514,21 +587,27 @@ const act = {
     if (n) done.push(`${n} habilidades`); if (!done.length) return toast('No encontré claves ni tramos para aplicar.');
     t.tags = Array.from({ length: t.nQ }, (_, i) => t.tags[i] || ''); put('t-' + t.id, t); render(); toast('Aplicado: ' + done.join(', '), () => { put('t-' + t.id, old); render(); });
   },
-  pdfB() { const t0 = T(cur.id), t = conCurso(t0, C(cidOf(t0))); save(`Hoja en blanco ${t.title}.pdf`, OMR.pdf(OMR.sheetPages(t, { logo: logoOf(t.logo) }))); },
-  pdfN() { const t0 = T(cur.id), c = C(cidOf(t0)), t = conCurso(t0, c), alt = $('#altF')?.checked, logo = logoOf(t.logo); save(`Hojas ${c.name} ${t.title}.pdf`, OMR.pdf(c.students.flatMap((s, i) => OMR.sheetPages(t, { logo, n: s.n, name: s.name, course: c.name, courseCode: c.code, form: t.forms > 1 && alt ? i % t.forms : null })))); },
+  pdfB() { const t0 = T(cur.id), t = conCurso(t0, C(cidOf(t0))); save(`Hoja en blanco ${t.title}.pdf`, OMR.pdf(OMR.sheetPages(t, { logo: logoOf(t.logo) }))); impreso(t0); },
+  pdfN() { const t0 = T(cur.id), c = C(cidOf(t0)), t = conCurso(t0, c), alt = $('#altF')?.checked, logo = logoOf(t.logo); save(`Hojas ${c.name} ${t.title}.pdf`, OMR.pdf(c.students.flatMap((s, i) => doble(t, { logo, n: s.n, name: s.name, course: c.name, courseCode: c.code, form: t.forms > 1 && alt ? i % t.forms : null })))); impreso(t0); },
   addDev() { if (document.querySelectorAll('.dv').length > 5) return toast('El máximo es 6 preguntas de desarrollo.'); $('#devs').insertAdjacentHTML('beforeend', devRow({ name: '', max: 4, esp: 8, rub: '' })); },
   noLogo() { $('#f_logo').value = ''; $('#logoB').innerHTML = logoBox(''); },
   addIt() { $('#its').insertAdjacentHTML('beforeend', itRow({ id: uid(), type: 'vf', n: 10, opt: 2 })); },
   delIt(b) { b.closest('.it').remove(); },
   devq() {
-    const t = T(cur.id), D = t.dev.map((d, i) => [d, i]).filter(x => x[0].max), rows = rowsOf(t, selCourse === '*' ? '' : cidOf(t)).filter(x => x.r);
+    const t = T(cur.id), D = t.dev.map((d, i) => [d, i]).filter(x => x[0].max), rows = rowsOf(t, selCourse === '*' ? '' : cidOf(t)).filter(x => x.r || !t.nQ);
     if (!rows.length) return toast('Primero escanea las hojas de este curso.');
-    dlg.innerHTML = `<h2 style="margin:0 0 8px">Puntajes de desarrollo</h2><p class="s">Se guardan al escribirlos. Deja en blanco lo que falte corregir.</p><div class="scroll"><table><thead><tr><th>Estudiante</th>${D.map(([d, i]) => `<th title="${h(d.name)}">Pregunta ${i + 1}<br>de 0 a ${d.max}</th>`).join('')}</tr></thead><tbody>${rows.map(({ c, s, r }) => `<tr><td>${s.n}. ${h(s.name)}</td>${D.map(([d, i]) => `<td><input id="dq${c.id}_${s.n}_${i}" style="width:84px;margin:0" type="number" inputmode="decimal" min="0" max="${d.max}" step="0.5" value="${r.d?.[i] ?? ''}" data-c="dq" data-k="${c.id}" data-n="${s.n}" data-i="${i}" aria-label="${h(s.name)}, pregunta ${i + 1}"></td>`).join('')}</tr>`).join('')}</tbody></table></div><div class="row" style="margin-top:14px"><button class="pri" data-a="devx">Listo</button></div>`; dlg.showModal();
+    dlg.innerHTML = `<h2 style="margin:0 0 8px">Puntajes de desarrollo</h2><p class="s">Se guardan al escribirlos. Deja en blanco lo que falte corregir.</p><div class="scroll"><table><thead><tr><th>Estudiante</th>${D.map(([d, i]) => `<th title="${h(d.name)}">Pregunta ${i + 1}<br>de 0 a ${d.max}</th>`).join('')}</tr></thead><tbody>${rows.map(({ c, s, r }) => `<tr><td>${s.n}. ${h(s.name)}</td>${D.map(([d, i]) => `<td><input id="dq${c.id}_${s.n}_${i}" style="width:84px;margin:0" type="number" inputmode="decimal" min="0" max="${d.max}" step="0.5" value="${r?.d?.[i] ?? ''}" data-c="dq" data-k="${c.id}" data-n="${s.n}" data-i="${i}" aria-label="${h(s.name)}, pregunta ${i + 1}"></td>`).join('')}</tr>`).join('')}</tbody></table></div><div class="row" style="margin-top:14px"><button class="pri" data-a="devx">Listo</button></div>`; dlg.showModal();
+  },
+  jusq() {
+    const t = T(cur.id), Q = OMR.qinfo(t), rows = rowsOf(t, selCourse === '*' ? '' : cidOf(t)).filter(x => x.r), toca = (x, q) => x.g.st[q] === 'ok' && OMR.needJ(Q[q].it, x.r.a[q]);
+    if (!rows.length) return toast('Primero escanea las hojas de este curso.');
+    const qs = Q.map((_, q) => q).filter(q => rows.some(x => toca(x, q))); if (!qs.length) return toast('No hay justificaciones por revisar: nadie marcó bien una pregunta que deba justificarse.');
+    dlg.innerHTML = `<h2 style="margin:0 0 8px">Puntajes de justificación</h2><p class="s">Aparecen solo las respuestas bien marcadas que llevan justificación. Se guardan al elegirlas.</p><div class="scroll"><table><thead><tr><th>Estudiante</th>${qs.map(q => `<th>Pregunta ${q + 1}</th>`).join('')}</tr></thead><tbody>${rows.map(x => `<tr><td>${x.s.n}. ${h(x.s.name)}</td>${qs.map(q => `<td>${toca(x, q) ? selJ(x.r.j?.[q], Q[q].it.jp, `data-c="jq" data-k="${x.c.id}" data-n="${x.s.n}" data-q="${q}" style="width:120px;margin:0" aria-label="${h(x.s.name)}, pregunta ${q + 1}"`) : '<span class="s">No corresponde</span>'}</td>`).join('')}</tr>`).join('')}</tbody></table></div><div class="row" style="margin-top:14px"><button class="pri" data-a="devx">Listo</button></div>`; dlg.showModal();
   },
   devx() { dlg.close(); render(); },
   delDev(b) { b.closest('.dv').remove(); },
-  dupT() { const t = clone(T(cur.id)), u = tests().map(x => x.code); t.id = uid(); t.at = Date.now(); t.title = 'Copia de ' + t.title; do t.code = 1 + Math.floor(Math.random() * 4094); while (u.includes(t.code)); put('t-' + t.id, t); location.hash = `p-${t.id}-ajustes`; setTimeout(() => toast('Prueba duplicada, sin resultados'), 60); },
-  async delT() { const t = T(cur.id); if (!await ask(`Se eliminará «${t.title}» con todos sus resultados. No se puede deshacer.`, 'Eliminar prueba')) return; [...new Set([...Object.keys(docs), ...Object.keys(pend)])].filter(i => i.startsWith(`r-${t.id}-`)).forEach(del); del('t-' + t.id); location.hash = 'pruebas'; },
+  dupT() { const t = clone(T(cur.id)), u = tests().map(x => x.code), e = get('e-' + t.id); t.id = uid(); delete t.imp; t.at = Date.now(); t.title = 'Copia de ' + t.title; do t.code = 1 + Math.floor(Math.random() * 4094); while (u.includes(t.code)); put('t-' + t.id, t); if (e) put('e-' + t.id, { id: t.id, ev: { ...(e.base || e.ev), title: t.title } }); location.hash = `p-${t.id}-ajustes`; setTimeout(() => toast('Prueba duplicada, sin resultados'), 60); },
+  async delT() { const t = T(cur.id); if (!await ask(`Se eliminará «${t.title}» con todos sus resultados. No se puede deshacer.`, 'Eliminar prueba')) return; [...new Set([...Object.keys(docs), ...Object.keys(pend)])].filter(i => i.startsWith(`r-${t.id}-`)).forEach(del); if (t.ev) { const im = imgs(get('e-' + t.id)); del('e-' + t.id); im.filter(i => !all('').some(d => JSON.stringify(d).includes(`"${i}"`))).forEach(i => del('g-' + i)); } del('t-' + t.id); location.hash = 'pruebas'; },
   async delC() { const c = C(cur.id), ts = tests().filter(t => t.courses.includes(c.id)); if (!await ask(`Se eliminará ${c.name}${ts.length ? ` y sus resultados en ${ts.length} ${ts.length === 1 ? 'prueba' : 'pruebas'}` : ''}. No se puede deshacer.`, 'Eliminar curso')) return; ts.forEach(t => { if (get(`r-${t.id}-${c.id}`)) del(`r-${t.id}-${c.id}`); put('t-' + t.id, { ...t, courses: t.courses.filter(x => x !== c.id) }); }); del('c-' + c.id); location.hash = 'cursos'; },
   renC() { const c = C(cur.id); dlg.innerHTML = `<form id="renF"><div class="grid g2"><label>Nombre del curso<input id="ren" required maxlength="20" value="${h(c.name)}"></label>${coleBox(c.cole, c.logo)}</div>${courses().length > 1 ? '<label class="ck" style="margin-top:8px"><input type="checkbox" id="c_all"> Usar este establecimiento y logo en todos mis cursos</label>' : ''}<div class="row" style="margin-top:12px"><button class="pri">Guardar</button><button type="button" data-a="closeD">Cancelar</button></div></form>`; dlg.showModal(); },
   stu(b) { const s = C(cur.id).students.find(x => x.n === +b.dataset.n); dlg.innerHTML = `<form id="stuF" data-n="${s.n}"><label>Estudiante N° ${s.n}<input id="stN" required maxlength="60" value="${h(s.name)}"></label><div class="row" style="margin-top:12px"><button class="pri">Guardar</button><button type="button" data-a="closeD">Cancelar</button><button type="button" class="lnk" data-a="delS" data-n="${s.n}">Quitar del curso</button></div></form>`; dlg.showModal(); },
@@ -554,7 +633,9 @@ const chg = {
   edd(e) { const m = T(cur.id).dev[+e.dataset.i].max; ed.r.d[+e.dataset.i] = e.value === '' ? null : Math.min(m, Math.max(0, num(e.value, 0))); drawEd(); },
   async logo(e) { if (!e.files[0]) return; try { const id = await addLogo(e.files[0]); if (!$('#f_logo')) return; $('#f_logo').value = id; $('#logoB').innerHTML = logoBox(id); toast('Logo cargado. Guarda los cambios para usarlo.'); } catch { toast('No se pudo abrir esa imagen. Prueba con un PNG o JPG.'); } e.value = ''; },
   ity(e) { const b = e.closest('.it'), g = c => b.querySelector(c), ty = e.value; b.outerHTML = itRow({ id: b.dataset.id, type: ty, n: ty === 'sec' ? 5 : ty === 'par' ? Math.min(10, g('.in').value) : g('.in').value, opt: ty === 'par' ? 5 : 4, title: g('.ti').value }); },
-  dq(e) { const t = T(cur.id), i = +e.dataset.i, m = t.dev[i].max, r = clone(results(t, e.dataset.k).find(x => x.n === +e.dataset.n)); r.d = t.dev.map((_, j) => r.d?.[j] ?? null); r.d[i] = e.value === '' ? null : Math.min(m, Math.max(0, num(e.value, 0))); e.value = r.d[i] ?? ''; putRes(t, e.dataset.k, r.n, r); },
+  edj(e) { ed.r.j = { ...ed.r.j, [e.dataset.q]: e.value === '' ? null : +e.value }; drawEd(); },
+  jq(e) { const t = T(cur.id), r = clone(results(t, e.dataset.k).find(x => x.n === +e.dataset.n)); r.j = { ...r.j, [e.dataset.q]: e.value === '' ? null : +e.value }; putRes(t, e.dataset.k, r.n, r); },
+  dq(e) { const t = T(cur.id), i = +e.dataset.i, m = t.dev[i].max, r = clone(results(t, e.dataset.k).find(x => x.n === +e.dataset.n) || { n: +e.dataset.n, f: 0, a: '-'.repeat(t.nQ), dub: [], ts: Date.now() }); r.d = t.dev.map((_, j) => r.d?.[j] ?? null); r.d[i] = e.value === '' ? null : Math.min(m, Math.max(0, num(e.value, 0))); e.value = r.d[i] ?? ''; putRes(t, e.dataset.k, r.n, r); },
   ai(e) { if (e.files[0]) aiGrade(+e.dataset.i, e.files[0]); },
   pts(e) { const t = clone(T(cur.id)); t.pts = Array.from({ length: t.nQ }, (_, i) => t.pts[i] ?? 1); t.pts[+e.dataset.q] = Math.max(0, num(e.value, 1)); put('t-' + t.id, t); },
   tag(e) { const t = clone(T(cur.id)); t.tags = Array.from({ length: t.nQ }, (_, i) => t.tags[i] || ''); t.tags[+e.dataset.q] = e.value.trim(); put('t-' + t.id, t); },
@@ -567,7 +648,7 @@ const chg = {
     } catch { toast('No se pudo leer ese archivo.'); }
   },
   async rest(e) {
-    try { const j = JSON.parse(await e.files[0].text()); if (j.app !== 'lapiz-mina') throw 0; const k = Object.entries(j.docs).filter(([i, v]) => /^[ctrg]-[\w-]+$/.test(i) && v && typeof v === 'object'); if (!await ask(`El respaldo tiene ${k.length} elementos. Se sumarán a tus datos y reemplazarán los que coincidan.`, 'Recuperar')) return; k.forEach(([i, v]) => put(i, v)); render(); toast('Respaldo recuperado'); } catch { toast('Ese archivo no es un respaldo de Lápiz Mina.'); }
+    try { const j = JSON.parse(await e.files[0].text()); if (j.app !== 'lapiz-mina') throw 0; const k = Object.entries(j.docs).filter(([i, v]) => /^[ctrge]-[\w-]+$/.test(i) && v && typeof v === 'object'); if (!await ask(`El respaldo tiene ${k.length} elementos. Se sumarán a tus datos y reemplazarán los que coincidan.`, 'Recuperar')) return; k.forEach(([i, v]) => put(i, v)); render(); toast('Respaldo recuperado'); } catch { toast('Ese archivo no es un respaldo de Lápiz Mina.'); }
   }
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b && !b.disabled) act[b.dataset.a]?.(b); });
@@ -576,6 +657,7 @@ document.addEventListener('change', e => { const t = e.target; if (t.id === 'fot
 document.addEventListener('submit', e => {
   e.preventDefault(); const f = e.target;
   if (f.id === 'cfg') submitCfg(f);
+  if (f.id === 'evF') crearEv($('#ev_t').value.trim(), [...f.querySelectorAll('[name=curso]:checked')].map(x => x.value));
   if (f.id === 'newC') { const c = { id: uid(), code: freeCode(), name: $('#nc_name').value.trim(), cole: $('#c_cole').value.trim(), logo: $('#f_logo').value, students: parseList($('#nc_list').value) }; put('c-' + c.id, c); location.hash = 'c-' + c.id; setTimeout(() => toast(`Curso guardado con ${c.students.length} estudiantes`), 60); }
   if (f.id === 'addS') { const c = clone(C(cur.id)), n = c.students.length; c.students = parseList($('#as_list').value, c.students); put('c-' + c.id, c); render(); toast(`${c.students.length - n} estudiantes agregados`); }
   if (f.id === 'renF') { const x = { cole: $('#c_cole').value.trim(), logo: $('#f_logo').value }, all = $('#c_all')?.checked; put('c-' + cur.id, { ...C(cur.id), ...x, name: $('#ren').value.trim() }); if (all) courses().filter(c => c.id !== cur.id).forEach(c => put('c-' + c.id, { ...c, ...x })); dlg.close(); render(); toast(all ? 'Cambios guardados en todos tus cursos' : 'Curso guardado'); }

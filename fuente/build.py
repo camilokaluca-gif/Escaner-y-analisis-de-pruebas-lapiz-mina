@@ -24,7 +24,11 @@ assert not re.search(r'claude|pend\[|flush\(|persist\(\);', js, re.I), re.findal
 (O / 'app.js').write_text(js); shutil.copy(S / 'omr.js', O)
 (O / 'app.css').write_text("@font-face{font-family:Archivo;src:url(archivo.woff2) format('woff2');font-weight:100 900;font-stretch:62% 125%;font-display:swap}\n" + (S / 'app.css').read_text() + "#qr{border-radius:10px;max-width:100%}.code{font-size:20px;font-variant-numeric:tabular-nums;letter-spacing:.04em}\n")
 for f in V.iterdir(): shutil.copy(f, O)
-CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src blob: mediastream:; connect-src 'self' https://0.peerjs.com wss://0.peerjs.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'"
+# editor de pruebas: página propia que se abre dentro de la app
+A = 'Atkinson Hyperlegible Next'; face = lambda n, f, w, st='normal': f"@font-face{{font-family:'{n}';src:url({f}.woff2) format('woff2');font-weight:{w};font-style:{st}}}\n"
+(O / 'elab.css').write_text(face(A, 'ah-400', 400) + face(A, 'ah-700', 700) + face(A, 'ah-400i', 400, 'italic') + face(A, 'ah-700i', 700, 'italic') + face('Lexend', 'lx-700', 700) + "@font-face{font-family:Archivo;src:url(archivo.woff2) format('woff2');font-weight:100 900;font-stretch:62% 125%}\n" + (S / 'elab.css').read_text())
+for f in ('doc.js', 'word.js', 'ejemplo.js', 'elab.js'): shutil.copy(S / f, O)
+CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src blob: mediastream:; connect-src 'self' https://0.peerjs.com wss://0.peerjs.com; manifest-src 'self'; frame-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'"
 (O / 'index.html').write_text(f'''<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{CSP}">
 <title>Lápiz Mina</title><meta name="description" content="Corrige pruebas con la cámara del celular.">
@@ -38,11 +42,25 @@ CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; 
 <script src="omr.js"></script><script src="qrcode.js"></script><script src="jsQR.js"></script><script src="peerjs.min.js"></script><script src="app.js"></script><script async src="xlsx.full.min.js"></script>
 </body></html>
 ''')
+IC = lambda c, t, x: f'<button class="ic" data-a="fmt" data-c="{c}" title="{t}" aria-label="{t.split(" (")[0]}">{x}</button>'
+(O / 'elaborar.html').write_text(f'''<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{CSP}"><title>Prueba</title><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="elab.css"><style id="hojaP"></style></head><body>
+<header id="bar">{IC('bold', 'Negrita (Ctrl+B)', '<b>N</b>')}{IC('italic', 'Cursiva (Ctrl+I)', '<i>K</i>')}{IC('underline', 'Subrayado (Ctrl+U)', '<u>S</u>')}<button id="undo" data-a="undo" disabled>Deshacer</button>
+<label class="ck">Papel <select id="papel" style="width:auto;margin:0"><option value="oficio">Oficio</option><option value="carta">Carta</option></select></label><label class="ck"><input type="checkbox" id="facil">Lectura fácil</label><label class="ck" id="cuL" hidden>Logo de <select id="cu" style="width:auto;margin:0"></select></label>
+<span class="fin"><button data-a="word">Descargar Word</button><button class="pri" data-a="print">Imprimir o guardar PDF</button></span></header>
+<p id="chico">Para escribir la prueba, abre Lápiz Mina en un computador. Aquí puedes revisarla.</p>
+<div id="ed"><div id="main"></div></div>
+<div id="pv"><div id="tabs" role="tablist"><button role="tab" data-v="prueba">Prueba</button><button role="tab" data-v="hoja">Hoja de respuestas</button><button role="tab" data-v="pauta">Pauta</button><span class="z"><span class="s" id="tot"></span><button class="ic" data-a="zout" aria-label="Alejar">−</button><button class="ic" style="width:56px" data-a="zfit" id="zz" title="Ajustar al ancho"></button><button class="ic" data-a="zin" aria-label="Acercar">+</button></span></div><div id="est" role="status" hidden></div><div id="al" hidden></div><div id="nota" hidden></div><div id="sc"><div id="pages"></div></div></div>
+<div id="host" aria-hidden="true"></div><div id="print"></div><div id="toast" role="status" hidden></div>
+<dialog id="dp"><h2>Pegar preguntas desde Word</h2><p class="s" style="margin:0 0 8px">Cada pregunta con su número y cada alternativa con su letra. Pon un asterisco (*) en la correcta. Ejemplo:<br>1. ¿Quién narra el cuento?<br>A) Un vecino<br>*B) Un narrador en tercera persona</p><label>Preguntas<textarea id="pt"></textarea></label><p id="pr" role="status" style="min-height:22px;margin:8px 0"></p><div class="row"><button class="pri" data-a="pegarOk">Agregar preguntas</button><button data-a="cerrar">Cancelar</button></div></dialog>
+<script src="omr.js"></script><script src="doc.js"></script><script src="word.js"></script><script src="ejemplo.js"></script><script src="elab.js"></script></body></html>
+''')
 (O / 'manifest.webmanifest').write_text(json.dumps({"name": "Lápiz Mina", "short_name": "Lápiz Mina", "description": "Corrige pruebas con la cámara del celular.", "lang": "es", "id": "./", "start_url": "./", "scope": "./", "display": "standalone", "background_color": "#ffffff", "theme_color": "#c4204b", "icons": [{"src": "icono-192.png", "sizes": "192x192", "type": "image/png"}, {"src": "icono-512.png", "sizes": "512x512", "type": "image/png"}, {"src": "icono-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}]}, ensure_ascii=False, indent=1))
 files = sorted(p.name for p in O.iterdir() if p.name not in ('sw.js', '.nojekyll')); ver = hashlib.sha256(b''.join((O / f).read_bytes() for f in files)).hexdigest()[:12]
 (O / 'sw.js').write_text(f"""const V = 'lapiz-mina-{ver}', F = {json.dumps(['./'] + [f for f in files if f != 'index.html'] )};
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(F.map(u => new Request(u, {{ cache: 'reload' }})))).then(() => skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith('lapiz-mina-') && x !== V).map(x => caches.delete(x)))).then(() => clients.claim())));
-self.addEventListener('fetch', e => {{ const u = new URL(e.request.url); if (e.request.method !== 'GET' || u.origin !== location.origin) return; e.respondWith(caches.open(V).then(async c => (await c.match(e.request.mode === 'navigate' ? './' : e.request, {{ ignoreSearch: true }})) || fetch(e.request))); }});
+self.addEventListener('fetch', e => {{ const u = new URL(e.request.url); if (e.request.method !== 'GET' || u.origin !== location.origin) return; e.respondWith(caches.open(V).then(async c => (await c.match(e.request.mode === 'navigate' && !u.pathname.endsWith('/elaborar.html') ? './' : e.request, {{ ignoreSearch: true }})) || fetch(e.request))); }});
 """)
 (O / '.nojekyll').write_text(''); print('versión', ver, len(files), 'archivos')
