@@ -15,7 +15,7 @@ cut('async function aiGrade(', '/* ---------- análisis ---------- */', '')
 rep("  ai(e) { if (e.files[0]) aiGrade(+e.dataset.i, e.files[0]); },\n", '')
 cut('/* ---------- datos ---------- */', 'function demo() {', src('datos.js'))
 cut('  bak() {', '};\nfunction setKey', "  bak() { save(`Respaldo Lapiz Mina ${today()}.json`, JSON.stringify({ app: 'lapiz-mina', v: 1, docs })); }\n")
-cut('/* Conserva lo que se estaba escribiendo', 'connect();', src('boot.js')); js = js[:js.index('connect();')] + '}\n'
+cut('/* Conserva lo que se estaba escribiendo', 'connect();', (S / 'ensayos.js').read_text() + '\n' + src('boot.js')); js = js[:js.index('connect();')] + '}\n'
 rep("[...new Set([...Object.keys(docs), ...Object.keys(pend)])].filter(i => i.startsWith(`r-${t.id}-`))", "Object.keys(docs).filter(i => i.startsWith(`r-${t.id}-`))")
 rep("for (let i = 1; i < 128; i++) if (!u.includes(i)) return i; return 0;", "const f = Array.from({ length: 127 }, (_, i) => i + 1).filter(i => !u.includes(i)); return f[Math.floor(Math.random() * f.length)] || 0;")
 rep("Rúbrica (opcional, no se imprime; la usa la sugerencia con IA)", "Rúbrica (opcional, no se imprime)")
@@ -27,7 +27,7 @@ for f in V.iterdir(): shutil.copy(f, O)
 # editor de pruebas: página propia que se abre dentro de la app
 A = 'Atkinson Hyperlegible Next'; face = lambda n, f, w, st='normal': f"@font-face{{font-family:'{n}';src:url({f}.woff2) format('woff2');font-weight:{w};font-style:{st}}}\n"
 (O / 'elab.css').write_text(face(A, 'ah-400', 400) + face(A, 'ah-700', 700) + face(A, 'ah-400i', 400, 'italic') + face(A, 'ah-700i', 700, 'italic') + face('Lexend', 'lx-700', 700) + "@font-face{font-family:Archivo;src:url(archivo.woff2) format('woff2');font-weight:100 900;font-stretch:62% 125%}\n" + (S / 'elab.css').read_text())
-for f in ('doc.js', 'word.js', 'ejemplo.js', 'elab.js'): shutil.copy(S / f, O)
+for f in ('plantilla-ensayos.xlsx', 'doc.js', 'word.js', 'ejemplo.js', 'elab.js'): shutil.copy(S / f, O)
 CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src blob: mediastream:; connect-src 'self' https://0.peerjs.com wss://0.peerjs.com; manifest-src 'self'; frame-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'"
 (O / 'index.html').write_text(f'''<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{CSP}">
@@ -37,7 +37,7 @@ CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; 
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Lápiz Mina"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="stylesheet" href="app.css"></head><body>
 <header><a href="#pruebas" class="logo"><i></i><i class="on"></i><i></i> Lápiz Mina</a>
-<nav><a href="#pruebas" data-n="pruebas">Pruebas</a><a href="#cursos" data-n="cursos">Cursos</a><a href="#datos" data-n="datos">Datos</a></nav><span id="sync" role="status"></span></header>
+<nav><a href="#pruebas" data-n="pruebas">Pruebas</a><a href="#ensayos" data-n="ensayos">Ensayos</a><a href="#cursos" data-n="cursos">Cursos</a><a href="#datos" data-n="datos">Datos</a></nav><span id="sync" role="status"></span></header>
 <main id="main"><p class="wrap">Abriendo tus pruebas…</p></main><dialog id="dlg"></dialog><div id="toast" role="status" hidden></div>
 <script src="omr.js"></script><script src="qrcode.js"></script><script src="jsQR.js"></script><script src="peerjs.min.js"></script><script src="app.js"></script><script async src="xlsx.full.min.js"></script>
 </body></html>
@@ -47,7 +47,7 @@ IC = lambda c, t, x: f'<button class="ic" data-a="fmt" data-c="{c}" title="{t}" 
 <html lang="es"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{CSP}"><title>Prueba</title><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="elab.css"><style id="hojaP"></style></head><body>
 <header id="bar">{IC('bold', 'Negrita (Ctrl+B)', '<b>N</b>')}{IC('italic', 'Cursiva (Ctrl+I)', '<i>K</i>')}{IC('underline', 'Subrayado (Ctrl+U)', '<u>S</u>')}<button id="undo" data-a="undo" disabled>Deshacer</button>
-<label class="ck">Papel <select id="papel" style="width:auto;margin:0"><option value="oficio">Oficio</option><option value="carta">Carta</option></select></label><label class="ck"><input type="checkbox" id="facil">Lectura fácil</label><label class="ck" id="cuL" hidden>Logo de <select id="cu" style="width:auto;margin:0"></select></label>
+<label class="ck">Papel <select id="papel" style="width:auto;margin:0"><option value="oficio">Oficio</option><option value="carta">Carta</option></select></label><label class="ck"><input type="checkbox" id="facil">Lectura fácil</label><label class="ck" id="foL" hidden>Forma <select id="fo" style="width:auto;margin:0"><option value="0">A</option><option value="1">B</option></select></label><label class="ck" id="cuL" hidden>Logo de <select id="cu" style="width:auto;margin:0"></select></label>
 <span class="fin"><button data-a="word">Descargar Word</button><button class="pri" data-a="print">Imprimir o guardar PDF</button></span></header>
 <p id="chico">Para escribir la prueba, abre Lápiz Mina en un computador. Aquí puedes revisarla.</p>
 <div id="ed"><div id="main"></div></div>

@@ -6,15 +6,16 @@ let ev, over = false, open = { i: -1, p: null }, vista = 'prueba', zoom = 0, foc
 const get = p => p.split('.').reduce((o, k) => o?.[k], ev);
 const set = (p, v) => { const k = p.split('.'), l = k.pop(); k.reduce((o, x) => o[x], ev)[l] = v; };
 /* ---------- conexión con la app ---------- */
+let fv = 0; // forma que se está viendo
 let D = { base: {}, cursos: [], n: 0 }, est = {}, cid = '', guardado = '', gt = 0;
 verImg = app.img;
 const guardar = () => { clearTimeout(gt); gt = setTimeout(flush, 900); };
 function flush() { clearTimeout(gt); gt = 0; if (!ev) return; const j = JSON.stringify(ev); if (j === guardado) return; guardado = j; est = app.guardar(clone(ev), hoja(ev, D.base)); estado(); }
 /* El establecimiento y el logo del curso mandan sobre los de la prueba */
-const paraImprimir = () => { const c = D.cursos.find(x => x.id === cid) || D.cursos[0]; return { ...ev, cole: c?.cole || ev.cole, logo: c?.logo || ev.logo }; };
+const paraImprimir = () => { const c = D.cursos.find(x => x.id === cid) || D.cursos[0]; return { ...ev, cole: c?.cole || ev.cole, logo: c?.logo || ev.logo, ...(ev.forms > 1 ? { fl: LT[fv] } : {}) }; };
 function abrir() {
-  D = app.datos(); est = D.est; const n = D.ev && JSON.stringify(D.ev); if (n && n === guardado || gt) return estado(), cursos(), void ver();
-  ev = D.ev ? clone(D.ev) : { ...nuevo.prueba(), ...D.def }; preparar(ev); guardado = D.ev && (est.bloq || est.n || hoja(ev, D.base).fir === D.fir) ? JSON.stringify(ev) : ''; if (D.ev && !guardado) flush(); hist = []; ultimo = ''; $('#undo').disabled = true;
+  D = app.datos(); est = D.est; if (!(ev?.forms > 1)) fv = 0; const n = D.ev && JSON.stringify(D.ev); if (n && n === guardado || gt) return estado(), cursos(), void ver();
+  ev = D.ev ? { ...nuevo.prueba(), ...clone(D.ev) } : { ...nuevo.prueba(), ...D.def }; preparar(ev); guardado = D.ev && (est.bloq || est.n || hoja(ev, D.base).fir === D.fir) ? JSON.stringify(ev) : ''; if (D.ev && !guardado) flush(); hist = []; ultimo = ''; $('#undo').disabled = true;
   if (open.i >= ev.items.length || open.i === -1) open = { i: ev.items.length ? -2 : -1, p: null }; cursos(); estado(); pintar(); ver();
 }
 function cursos() { const d = new Set(D.cursos.map(c => c.cole + '|' + c.logo)).size > 1; $('#cuL').hidden = !d; if (!D.cursos.some(c => c.id === cid)) cid = D.cursos[0]?.id || ''; $('#cu').innerHTML = D.cursos.map(c => `<option value="${esc(c.id)}" ${c.id === cid ? 'selected' : ''}>${esc(c.name)}</option>`).join(''); }
@@ -47,7 +48,7 @@ function pintar(irA) {
 function panel(W, mal) {
   return `<section class="card ${open.i < 0 ? 'on' : ''}"><div class="hd">${B('open', `<b>Datos de la prueba</b>${mal('title')}<span class="s">${esc(ev.title || 'Sin nombre')}</span>`, `data-i="-1" aria-expanded="${open.i < 0}"`)}</div>${open.i < 0 ? `<div class="bd1">${I('title', 'Nombre de la prueba')}<div class="g3">${I('cole', 'Establecimiento')}${I('subject', 'Asignatura')}${I('prof', 'Docente')}</div>
 <div class="row"><label class="btn" tabindex="0">${ev.logo ? 'Cambiar logo' : 'Agregar logo'}<input type="file" accept="image/*" data-img="logo" hidden></label>${ev.logo ? `<img src="${src(ev.logo)}" alt="Logo actual" style="height:38px">${B('nologo', 'Quitar logo', '', 'lnk')}` : ''}${D.cursos.some(c => c.cole || c.logo) ? '<span class="s">Al imprimir se usan el establecimiento y el logo de cada curso, si los tiene.</span>' : ''}</div>
-${R('obj', 'Objetivo de evaluación', 'Qué aprendizaje evalúa la prueba')}${R('ind', 'Indicadores de evaluación (uno por línea)', 'Escribe o pega los indicadores')}${R('ins', 'Instrucciones (una por línea)', 'Instrucciones generales')}<p class="s" style="margin:0">Si dejas vacío un recuadro, no se imprime.</p></div>` : ''}</section>`
+${R('obj', 'Objetivo de evaluación', 'Qué aprendizaje evalúa la prueba')}${R('ind', 'Indicadores de evaluación (uno por línea)', 'Escribe o pega los indicadores')}${R('ins', 'Instrucciones (una por línea)', 'Instrucciones generales')}<p class="s" style="margin:0">Si dejas vacío un recuadro, no se imprime.</p>${ev.ens ? `<div class="row"><b>Ensayo ${esc(ev.ens)}</b><label class="ck">Formas <select data-p="forms" data-r="1" style="width:auto;margin:0"><option value="1">Una</option><option value="2" ${ev.forms > 1 ? 'selected' : ''}>A y B</option></select></label>${ev.forms > 1 ? B('mezB', 'Mezclar de nuevo la forma B') : ''}</div>` : ''}</div>` : ''}</section>`
     + ev.items.map((it, i) => { const on = open.i === i; return `<section class="card ${on ? 'on' : ''}"><div class="hd">${B('open', `<b>${ROM[i]}. ${esc(it.title)}</b>${mal(`items.${i}.`)}<span class="s">${pl(cuantas(it), 'pregunta')} · ${pl(puntos(it), 'punto')}</span>`, `data-i="${i}" aria-expanded="${on}"`)}${mueve('items', i, ev.items.length, 'ítem')}${copia('items', i, 'ítem')}${quita('items', i, 'ítem')}</div>${on ? `<div class="bd1">${item(it, i, mal)}</div>` : ''}</section>`; }).join('')
     + `<section class="add"><h3>Agregar un ítem</h3><div class="g">${Object.entries(TIPO).map(([k, t]) => B('add', `${t.name}<span>${t.d}</span>`, `data-t="${k}" ${ev.items.length > 7 ? 'disabled' : ''}`)).join('')}</div>${ev.items.length ? '' : `<p class="s" style="margin:12px 0 0">¿Primera vez? ${B('ejemplo', 'Cargar una prueba de ejemplo', '', 'lnk')}</p>`}</section>`;
 }
@@ -59,12 +60,12 @@ function resumenes() {
 function item(it, i, mal) {
   const P = `items.${i}`, n = it.rows?.length, one = n < 2; let q = it.n0;
   let h = `<div class="g2">${I(P + '.title', 'Título del ítem')}${it.type === 'dev' ? '<span></span>' : I(P + '.pts', it.type === 'vf' ? 'Puntos por marcar bien V o F' : 'Puntos por pregunta', 'type="number" min="0" max="20" step="0.5"')}</div>${R(P + '.ins', 'Indicaciones', it.type === 'alt' ? 'Opcional. Si hay un texto, la app agrega sola «Lee el texto y responde las preguntas…»' : '')}`;
-  const texto = (p, j) => { const Q = `${P}.parts.${j}`, on = open.p === j; return `<div class="sub tx ${on ? 'on' : ''}"><div class="hd">${B('part', `<b>Texto:</b> ${esc(p.title || plain(p.body).slice(0, 60) || 'vacío')}${mal(Q + '.')}`, `data-j="${j}" aria-expanded="${on}"`)}${mueve(P + '.parts', j, it.parts.length, 'texto')}${quita(P + '.parts', j, 'texto')}</div>${on ? `<div class="bd1">${I(Q + '.title', 'Título del texto')}${R(Q + '.body', p.verse ? 'Poema (deja una línea en blanco entre estrofas)' : 'Texto (cada línea nueva es un párrafo)', 'Pega aquí el texto desde Word', 'tall')}<div class="row">${K(Q + '.verse', 'Es un poema')}${K(Q + '.num', 'Numerar líneas')}${p.verse ? '' : `<label class="ck">Columnas <select data-p="${Q}.cols" data-r="1" style="width:auto;margin:0"><option ${p.cols == 1 ? 'selected' : ''}>1</option><option ${p.cols == 2 ? 'selected' : ''}>2</option></select></label>`}</div>${imagen(Q)}</div>` : ''}</div>`; };
+  const texto = (p, j) => { const Q = `${P}.parts.${j}`, on = open.p === j; return `<div class="sub tx ${on ? 'on' : ''}"><div class="hd">${B('part', `<b>Texto:</b> ${esc(p.title || plain(p.body).slice(0, 60) || 'vacío')}${mal(Q + '.')}`, `data-j="${j}" aria-expanded="${on}"`)}${mueve(P + '.parts', j, it.parts.length, 'texto')}${quita(P + '.parts', j, 'texto')}</div>${on ? `<div class="bd1"><div class="g2">${I(Q + '.title', 'Título del texto')}${I(Q + '.src', 'Autor o fuente (opcional)')}</div>${R(Q + '.body', p.verse ? 'Poema (deja una línea en blanco entre estrofas)' : 'Texto (cada línea nueva es un párrafo)', 'Pega aquí el texto desde Word', 'tall')}<div class="row">${K(Q + '.verse', 'Es un poema')}${K(Q + '.num', 'Numerar líneas')}${p.verse ? '' : `<label class="ck">Columnas <select data-p="${Q}.cols" data-r="1" style="width:auto;margin:0"><option ${p.cols == 1 ? 'selected' : ''}>1</option><option ${p.cols == 2 ? 'selected' : ''}>2</option></select></label>`}</div>${imagen(Q)}</div>` : ''}</div>`; };
   if (it.type === 'alt') {
     h += `<div class="g2">${S(P + '.opt', 'Alternativas por pregunta', [2, 3, 4, 5].map(x => [x, `${x} (A a ${LT[x - 1]})`]))}${S(P + '.cols', 'Preguntas en', [[2, 'Dos columnas'], [1, 'Una columna']])}</div>`;
     h += it.parts.map((p, j) => {
       if (p.k === 'txt') return texto(p, j);
-      const Q = `${P}.parts.${j}`, on = open.p === j; return `<div class="sub ${on ? 'on' : ''}"><div class="hd">${B('part', `<b>${q++}.</b> ${esc(plain(p.q)) || '<i>Pregunta sin escribir</i>'}${mal(Q + '.')}`, `data-j="${j}" aria-expanded="${on}"`)}${mueve(P + '.parts', j, it.parts.length, 'pregunta')}${copia(P + '.parts', j, 'pregunta')}${quita(P + '.parts', j, 'pregunta')}</div>${on ? `<div class="bd1">${R(Q + '.q', '', 'Escribe la pregunta')}<span class="s">Marca el círculo de la alternativa correcta.</span>${p.a.map((_, k) => `<div class="alt"><input type="radio" name="ok" data-ok="${Q}" value="${k}" ${p.ok === k ? 'checked' : ''} aria-label="La correcta es ${LT[k]}"><b>${LT[k]}</b><div style="flex:1">${R(`${Q}.a.${k}`, '', 'Alternativa ' + LT[k], '', 0)}</div></div>`).join('')}${imagen(Q)}</div>` : ''}</div>`;
+      const Q = `${P}.parts.${j}`, on = open.p === j; return `<div class="sub ${on ? 'on' : ''}"><div class="hd">${B('part', `<b>${q++}.</b> ${esc(plain(p.q)) || '<i>Pregunta sin escribir</i>'}${mal(Q + '.')}`, `data-j="${j}" aria-expanded="${on}"`)}${mueve(P + '.parts', j, it.parts.length, 'pregunta')}${copia(P + '.parts', j, 'pregunta')}${quita(P + '.parts', j, 'pregunta')}</div>${on ? `<div class="bd1">${R(Q + '.q', '', 'Escribe la pregunta')}${ev.ens ? S(Q + '.sk', 'Habilidad', [['', 'Elige'], ...['Localizar', 'Interpretar', 'Evaluar'].map(x => [x, x])]) : ''}<span class="s">Marca el círculo de la alternativa correcta.</span>${p.a.map((_, k) => `<div class="alt"><input type="radio" name="ok" data-ok="${Q}" value="${k}" ${p.ok === k ? 'checked' : ''} aria-label="La correcta es ${LT[k]}"><b>${LT[k]}</b><div style="flex:1">${R(`${Q}.a.${k}`, '', 'Alternativa ' + LT[k], '', 0)}</div></div>`).join('')}${imagen(Q)}</div>` : ''}</div>`;
     }).join('') + `<div class="row">${B('addq', '+ Pregunta', '', 'pri')}${B('addt', '+ Texto de lectura')}${B('pegar', 'Pegar varias desde Word')}</div>`;
     return h;
   }
@@ -86,16 +87,19 @@ function irA(p) { const k = p.split('.'); open = k[0] === 'items' ? { i: +k[1], 
 const luego = () => { clearTimeout(tm); tm = setTimeout(() => { ver(); resumenes(); }, 280); };
 let gen = 0;
 async function ver() {
-  clearTimeout(tm); const y = sc.scrollTop, x = sc.scrollLeft, w = avisos(ev), g = ++gen, im = paraImprimir(), t0 = hoja(im, D.base); let ps;
+  if (!(ev.forms > 1)) fv = 0;
+  clearTimeout(tm); const y = sc.scrollTop, x = sc.scrollLeft, w = avisos(ev), g = ++gen, im0 = paraImprimir(), t0 = hoja(im0, D.base), im = formaEv(im0, fv); let ps;
+  $('#foL').hidden = !(ev.forms > 1); $('#fo').value = fv;
   over = !!t0.items.length && OMR.layout(t0).over; const pagH = t0.dev.length || t0.nQ ? OMR.sheetPages(t0).length : 0;
   if (pagH > 2) w.unshift({ m: `El desarrollo no cabe en el reverso: cada estudiante usaría ${pagH} páginas. Reduce los renglones.`, p: 'dev' });
   if (over) w.unshift({ m: 'Hay demasiadas preguntas para una sola hoja de respuestas. Quita líneas de justificación o preguntas.', p: '' });
   $('#hojaP').textContent = `@page{size:8.5in ${vista === 'hoja' ? 11 : ev.paper === 'oficio' ? 13 : 11}in;margin:0}`;
   if (vista === 'hoja') {
     const t = t0; let logo = null; if (im.logo && verImg(im.logo)) { const el = new Image(); el.src = verImg(im.logo); await el.decode().catch(() => {}); if (g !== gen) return; if (el.naturalWidth) logo = { d: 'x', w: el.naturalWidth, h: el.naturalHeight, el }; }
-    ps = pagH ? OMR.sheetPages(t, { logo }).map((o, i) => { const c = document.createElement('canvas'), d = nodo('<div class="pg sh"><img></div>'); c.width = 1700; c.height = 2200; OMR.paint(c.getContext('2d'), o, 1700 / 612); d.firstChild.src = c.toDataURL(); d.firstChild.alt = 'Hoja de respuestas, página ' + (i + 1); return d; }) : [nodo('<div class="pg"><p>Agrega un ítem con preguntas para ver su hoja de respuestas.</p></div>')];
+    ps = pagH ? OMR.sheetPages(t, { logo, form: ev.forms > 1 ? fv : null }).map((o, i) => { const c = document.createElement('canvas'), d = nodo('<div class="pg sh"><img></div>'); c.width = 1700; c.height = 2200; OMR.paint(c.getContext('2d'), o, 1700 / 612); d.firstChild.src = c.toDataURL(); d.firstChild.alt = 'Hoja de respuestas, página ' + (i + 1); return d; }) : [nodo('<div class="pg"><p>Agrega un ítem con preguntas para ver su hoja de respuestas.</p></div>')];
   } else ps = paginar(vista === 'pauta' ? { ...im, easy: false } : im, vista === 'pauta' ? piezasPauta(im) : piezas(im), $('#host'));
-  $('#nota').hidden = vista !== 'hoja'; $('#nota').innerHTML = pagH > 1 ? '<b>Imprime por ambos lados:</b> los círculos van adelante y el desarrollo al reverso. <button data-a="hojas">Hojas con nombre</button>' : 'Hoja en blanco para fotocopiar. <button data-a="hojas">Hojas con nombre</button>';
+  const otra = ev.forms > 1 ? `<b>Forma ${LT[fv]}.</b> Imprime también la forma ${LT[1 - fv]}. <button data-a="forma">Ver forma ${LT[1 - fv]}</button> ` : '';
+  $('#nota').hidden = vista !== 'hoja' && !otra; $('#nota').innerHTML = vista !== 'hoja' ? otra : otra + (pagH > 1 ? '<b>Imprime por ambos lados:</b> los círculos van adelante y el desarrollo al reverso. <button data-a="hojas">Hojas con nombre</button>' : 'Hoja en blanco para fotocopiar. <button data-a="hojas">Hojas con nombre</button>');
   pages.replaceChildren(...ps); sc.scrollTop = y; sc.scrollLeft = x; ajustar();
   $('#tot').textContent = `${pl(ps.length, 'página')} · ${pl(total(ev), 'punto')}`;
   const al = $('#al'); al.hidden = !w.length; al.innerHTML = w.length ? `<b>${w.length === 1 ? 'Falta 1 detalle' : `Faltan ${w.length} detalles`} antes de imprimir</b>${w.map(z => z.p ? `<button data-ir="${z.p}">${esc(z.m)}</button>` : `<div>${esc(z.m)}</div>`).join('')}` : '';
@@ -126,7 +130,7 @@ function leer(root, pegado) {
 }
 main.addEventListener('input', e => {
   const t = e.target, p = t.dataset.p; if (!p) return; if (p !== ultimo) { foto0(); ultimo = p; }
-  if (t.dataset.r) { set(p, t.type === 'checkbox' ? t.checked : /opt$|cols$|just$/.test(p) ? +t.value : t.value); const m = p.match(/^(items\.\d+)\.opt$/); if (m) get(m[1]).parts.forEach(q => { if (q.k === 'q') { while (q.a.length < +t.value) q.a.push(''); q.a.length = +t.value; if (q.ok >= +t.value) q.ok = null; } }); preparar(ev); pintar(); ver(); guardar(); return; }
+  if (t.dataset.r) { set(p, t.type === 'checkbox' ? t.checked : /opt$|cols$|just$|^forms$/.test(p) ? +t.value : t.value); const m = p.match(/^(items\.\d+)\.opt$/); if (m) get(m[1]).parts.forEach(q => { if (q.k === 'q') { while (q.a.length < +t.value) q.a.push(''); q.a.length = +t.value; if (q.ok >= +t.value) q.ok = null; } }); if (p === 'forms' && ev.forms > 1 && !ev.ob?.length) ev.ob = ev.items.flatMap(it => it.parts.map(x => x.tid || x.id)).reverse(); preparar(ev); pintar(); ver(); guardar(); return; }
   if (t.isContentEditable) { const v = leer(t); if (!plain(v) && !v.includes('\n')) t.innerHTML = ''; set(p, v); } else set(p, t.type === 'number' ? Math.max(0, +t.value || 0) : t.value);
   preparar(ev); guardar(); luego();
 });
@@ -170,7 +174,8 @@ const act = {
   undo: () => { if (!hist.length) return; ev = JSON.parse(hist.pop()); ultimo = ''; $('#undo').disabled = !hist.length; $('#toast').hidden = true; if (open.i >= ev.items.length) open = { i: -2, p: null }; preparar(ev); guardar(); pintar(); ver(); },
   ejemplo: () => { cambiar(() => { ev = { ...clone(EJEMPLO), cole: ev.cole, prof: ev.prof, logo: ev.logo, paper: ev.paper }; open = { i: 0, p: null }; }); toast('Ejemplo cargado', true); },
   copia: () => { flush(); app.copia(); }, volver: () => { flush(); app.volver(); guardado = ''; abrir(); toast('Volviste a la versión corregida'); }, forzar: async () => { flush(); if (await app.forzar(hoja(ev, D.base))) { D = app.datos(); est = D.est; estado(); toast('Cambios aplicados a la prueba'); } },
-  hojas: () => { flush(); app.ir('hojas'); }, word: async () => { flush(); const b = await word(paraImprimir()); app.archivo((plain(ev.title) || 'Prueba') + '.docx', b); },
+  hojas: () => { flush(); app.ir('hojas'); }, word: async () => { flush(); const b = await word(formaEv(paraImprimir(), fv)); app.archivo((plain(ev.title) || 'Prueba') + (ev.forms > 1 ? ' forma ' + LT[fv] : '') + '.docx', b); },
+  forma: () => { fv = 1 - fv; sc.scrollTop = 0; ver(); }, mezB: () => { cambiar(() => { const i = [...(ev.ob || [])]; for (let k = i.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [i[k], i[j]] = [i[j], i[k]]; } ev.ob = i; }); toast('Forma B mezclada', true); },
   pegar: () => { $('#pt').value = ''; $('#pr').textContent = ''; $('#dp').showModal(); },
   cerrar: () => $('#dp').close(),
   pegarOk: () => { const l = leerPegado($('#pt').value); if (!l.length) return; const it = ev.items[open.i], v = it.parts.length === 1 && it.parts[0].k === 'q' && !plain(it.parts[0].q); $('#dp').close(); cambiar(() => { if (v) it.parts = []; it.opt = Math.max(it.parts.some(p => p.k === 'q') ? it.opt : 2, ...l.map(q => q.a.length)); it.parts.push(...l); it.parts.forEach(q => { if (q.k === 'q') while (q.a.length < it.opt) q.a.push(''); }); open.p = null; }); toast(`${pl(l.length, 'pregunta')} agregada${l.length === 1 ? '' : 's'}`, true); },
@@ -194,6 +199,7 @@ $('#pt').addEventListener('input', e => { const l = leerPegado(e.target.value), 
 addEventListener('beforeprint', () => $('#print').replaceChildren(...[...pages.children].map(p => { const c = p.cloneNode(true); c.querySelectorAll('.now').forEach(x => x.classList.remove('now')); return c; })));
 new ResizeObserver(ajustar).observe(sc);
 const pintar0 = pintar; pintar = function (p) { pintar0(p); $('#papel').value = ev.paper; $('#facil').checked = ev.easy; };
+$('#fo').addEventListener('change', e => { fv = +e.target.value; ver(); });
 $('#cu').addEventListener('change', e => { cid = e.target.value; ver(); });
 addEventListener('pagehide', flush); document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
 abrir(); document.fonts.ready.then(ver); Promise.all(["11pt 'Atkinson Hyperlegible Next'", "700 11pt 'Atkinson Hyperlegible Next'", '700 11pt Lexend'].map(f => document.fonts.load(f))).then(ver);

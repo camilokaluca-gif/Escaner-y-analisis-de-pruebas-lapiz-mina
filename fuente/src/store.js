@@ -2,7 +2,7 @@
    Cada elemento se guarda con su hora de cambio. Los resultados van por estudiante,
    así dos equipos pueden corregir el mismo curso a la vez y luego juntarse. */
 let docs = {}, meta = {}, idb = null, bad = '', clockMax = 0, link = '', writes = 0;
-const KEY = /^(?:[ctge]-[\w]+|r-[\w]+-[\w]+\|\d{1,2})$/;
+const KEY = /^(?:[ctgebo]-[\w]+|r-[\w]+-[\w]+\|\d{1,2})$/;
 const tx = (st, mode, fn) => new Promise((ok, no) => { const t = idb.transaction(st, mode), r = fn(t.objectStore(st)); t.oncomplete = () => ok(r?.result); t.onerror = t.onabort = () => no(t.error); });
 const conf = { get: k => tx('conf', 'readonly', s => s.get(k)), set: (k, v) => tx('conf', 'readwrite', s => v == null ? s.delete(k) : s.put(v, k)) };
 function openDb() {

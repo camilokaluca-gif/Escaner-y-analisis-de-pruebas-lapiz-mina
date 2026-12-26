@@ -33,7 +33,7 @@ async function word(ev) {
   const IW = p => ({ S: .3, M: .55, L: .92 })[p.iw] || .55;
   const sec = (cols, num) => `<w:sectPr><w:footerReference w:type="default" r:id="pie"/><w:type w:val="continuous"/><w:pgSz w:w="12240" w:h="${ev.paper === 'oficio' ? 18720 : 15840}"/><w:pgMar w:top="567" w:right="567" w:bottom="567" w:left="567" w:header="284" w:footer="227" w:gutter="0"/>${num ? '<w:lnNumType w:countBy="5" w:distance="110" w:restart="newSection"/>' : ''}<w:cols w:num="${cols}" w:space="600"${cols > 1 ? ' w:sep="1"' : ''}/></w:sectPr>`;
   const o = [], lin = [ev.cole, ev.subject, ev.prof && 'Docente: ' + ev.prof].filter(Boolean).join(' · '), lg = await imagen(ev.logo, 1, 1700, 1000);
-  const tit = (lin ? P(run(lin, { z: 10 }), { af: 20 }) : '') + P(run(plain(ev.title), { b: 1, z: 16 }));
+  const tit = (lin ? P(run(lin, { z: 10 }), { af: 20 }) : '') + P(run(plain(ev.title), { b: 1, z: 16 }) + (ev.fl ? run('   Forma ' + ev.fl, { b: 1, z: 13 }) : ''));
   o.push(lg ? tabla([2000, W - 2000], [celda(P(lg), 2000, { va: 'center' }) + celda(tit, W - 2000, { va: 'center' })], { sin: 1 }) : tit, hueco(4));
   const a = W - 3700;
   o.push(tabla([a / 2 | 0, a - (a / 2 | 0), 300, 2350, 1050], [celda(P(run('Nombre:')), a, { span: 2, box: 'b' }) + celda('', 300, { box: '' }) + celda(P(run('Puntaje ideal', { z: 10 })), 2350, { box: 'tlbr' }) + celda(P(run(num(total(ev)), { b: 1 }), { jc: 'right' }), 1050, { box: 'tbr' }), { alto: 420, c: celda(P(run('Curso:')), a / 2 | 0, { box: 'b' }) + celda(P(run('Fecha:')), a - (a / 2 | 0), { box: 'b' }) + celda('', 300, { box: '' }) + celda(P(run('Puntaje final', { z: 10 })), 2350, { box: 'tlbr' }) + celda('', 1050, { box: 'tbr' }) }], { sin: 1 }), hueco());
@@ -44,7 +44,7 @@ async function word(ev) {
   const K = 600, kc = n => celda(P(run(String(n), { b: 1 }), { jc: 'center' }), K);
   const texto = async (p, desde, k, dev) => {
     const m = !k ? 'Lee el texto.' : `Lee el texto y responde ${dev ? (k > 1 ? 'las preguntas' : 'la pregunta') : k > 1 ? `las preguntas ${desde} a ${desde + k - 1}` : `la pregunta ${desde}`}.`;
-    o.push(P(run(m), { k: 1 })); if (p.title.trim()) o.push(P(run(p.title, { b: 1, z: Z + 2 }), { k: 1 })); const im = await imagen(p.img, IW(p), W, 7200); if (im) o.push(P(im, { jc: 'center' }));
+    o.push(P(run(m), { k: 1 })); if (p.title.trim()) o.push(P(run(p.title, { b: 1, z: Z + 2 }), { k: 1 })); if (p.src?.trim()) o.push(P(run(p.src, { z: Z - 1 }), { k: 1 })); const im = await imagen(p.img, IW(p), W, 7200); if (im) o.push(P(im, { jc: 'center' }));
     const ps = trozos(p.body, p.verse ? /\n\s*\n/ : /\n/); if (!ps.length) return; o.push(P('', { af: 0, l: 40, sec: sec(1) })); const c = ev.easy || p.verse ? 1 : +p.cols || 1;
     ps.forEach((x, i) => o.push(P(R(x), { ln: p.num, af: p.verse ? 200 : 80, sec: i === ps.length - 1 ? sec(c, p.num) : '' })));
   };

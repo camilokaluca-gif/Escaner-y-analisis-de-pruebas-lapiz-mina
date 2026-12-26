@@ -43,7 +43,20 @@ function ordenar(it, mezclar) {
   if (it.type === 'sec' && o.length > 1 && o.every((x, i) => x === ids[i])) o.push(o.shift());
   it.ord = o;
 }
-function preparar(ev) { let n = 1; for (const it of ev.items) { it.id ??= uid(); for (const x of [...it.parts, ...(it.rows || [])]) if (x.k !== 'txt') x.id ??= uid(); if (it.type === 'vf') { it.jp ??= 1; it.jr ??= 'F'; } if (it.type === 'par' || it.type === 'sec') ordenar(it); it.n0 = n; if (it.type !== 'dev') n += cuantas(it); } return ev; }
+function preparar(ev) { let n = 1; for (const it of ev.items) { it.id ??= uid(); for (const x of [...it.parts, ...(it.rows || [])]) if (x.k === 'txt') x.tid ??= uid(); else x.id ??= uid(); if (it.type === 'vf') { it.jp ??= 1; it.jr ??= 'F'; } if (it.type === 'par' || it.type === 'sec') ordenar(it); it.n0 = n; if (it.type !== 'dev') n += cuantas(it); } return ev; }
+/* Forma B: los mismos textos y preguntas en el orden de ev.ob. Cada pregunta sigue junto a su texto.
+   _j y _a recuerdan el lugar original, para que un clic en la vista previa lleve al campo correcto. */
+function formaEv(ev, f) {
+  if (!f || !(ev.forms > 1)) return ev;
+  const c = JSON.parse(JSON.stringify(ev)), pos = new Map((ev.ob || []).map((x, i) => [x, i])), de = x => pos.get(x) ?? 1e6;
+  for (const it of c.items) if (it.type === 'alt') {
+    const g = []; it.parts.forEach((p, j) => { p._j = j; if (p.k === 'txt' || !g.length) g.push({ t: p.k === 'txt' ? p : null, q: [] }); if (p.k === 'q') g.at(-1).q.push(p); });
+    g.sort((a, b) => (a.t ? de(a.t.tid) : -1) - (b.t ? de(b.t.tid) : -1));
+    it.parts = g.flatMap(x => [...(x.t ? [x.t] : []), ...x.q.sort((a, b) => de(a.id) - de(b.id))]);
+    if (ev.mix) for (const p of it.parts) if (p.pb && p.pb.length === p.a.length) { p._a = p.pb; p.a = p.pb.map(i => p.a[i]); if (p.ok != null) p.ok = p.pb.indexOf(p.ok); }
+  }
+  return preparar(c);
+}
 /* Pauta: siempre se deduce de lo que se escribió */
 function pauta(it) {
   if (it.type === 'alt') return it.parts.filter(p => p.k === 'q').map(p => p.ok == null ? null : LT[p.ok]);
@@ -62,7 +75,7 @@ function avisos(ev) {
       if (!plain(p.q)) w(`Pregunta ${n}: falta el enunciado.`, Q + 'q');
       const v = p.a.map(plain), e = v.findIndex(x => !x); if (e >= 0) w(`Pregunta ${n}: falta la alternativa ${LT[e]}.`, `${Q}a.${e}`);
       const d = v.findIndex((x, k) => x && v.indexOf(x) !== k); if (d >= 0) w(`Pregunta ${n}: la alternativa ${LT[d]} está repetida.`, `${Q}a.${d}`);
-      if (p.ok == null) w(`Pregunta ${n}: marca la respuesta correcta.`, Q + 'q'); n++;
+      if (p.ok == null) w(`Pregunta ${n}: marca la respuesta correcta.`, Q + 'q'); if (ev.ens && !p.sk) w(`Pregunta ${n}: elige la habilidad.`, Q + 'q'); n++;
     });
     (it.rows || []).forEach((r, j) => {
       const Q = `${P}rows.${j}.`;
@@ -84,7 +97,7 @@ const foto = p => p.img ? `<img class="im" src="${src(p.img)}" style="width:${{ 
 function piezas(ev) {
   const o = [], add = (html, keep, x) => o.push({ html, keep, ...x });
   const l2 = [ev.cole, ev.subject, ev.prof && 'Docente: ' + ev.prof].filter(Boolean).map(esc).join(' · ');
-  add(`<div class="top" data-go="title">${src(ev.logo) ? `<img src="${src(ev.logo)}" alt="">` : ''}<div>${l2 ? `<div>${l2}</div>` : ''}<h1>${vac(ev.title, 'Nombre de la prueba')}</h1></div></div>`);
+  add(`<div class="top" data-go="title">${src(ev.logo) ? `<img src="${src(ev.logo)}" alt="">` : ''}<div>${l2 ? `<div>${l2}</div>` : ''}<h1>${vac(ev.title, 'Nombre de la prueba')}</h1></div>${ev.fl ? `<b class="fo">Forma ${ev.fl}</b>` : ''}</div>`);
   add(`<div class="id"><div class="f" style="grid-column:1/3">Nombre:<i></i></div><div class="pt"><div>Puntaje ideal<b>${num(total(ev))}</b></div><div>Puntaje final<b></b></div></div><div class="f">Curso:<i></i></div><div class="f">Fecha:<i></i></div></div>`);
   const a = plain(ev.obj), b = plain(ev.ind);
   if (a || b) add(`<div class="bx ${a && b ? 'tw' : ''}">${a ? `<div data-go="obj"><h3>Objetivo de evaluación</h3>${br(ev.obj)}</div>` : ''}${b ? `<div data-go="ind"><h3>Indicadores de evaluación</h3><ul>${lista(ev.ind)}</ul></div>` : ''}</div>`);
@@ -97,15 +110,15 @@ function piezas(ev) {
     if (it.type === 'vf' && it.just) add(`<div class="in" data-go="${P}just">${soloF(it) ? 'Justifica solo las que marques como falsas' : 'Justifica todas tus respuestas'}, en ${it.just > 1 ? 'las líneas' : 'la línea'} de la hoja de respuestas.</div>`, 1);
     const texto = (p, j, desde, k) => {
       const m = k > 1 ? `las preguntas ${desde} a ${desde + k - 1}` : `la pregunta ${desde}`;
-      add(`<div class="in ${j ? 'm' : ''}">Lee el texto${k ? ' y responde ' + (it.type === 'dev' ? (k > 1 ? 'las preguntas' : 'la pregunta') : m) : ''}.</div>`, 1); add('', 0, { txt: p, go: `${P}parts.${j}.body` });
+      add(`<div class="in ${j ? 'm' : ''}">Lee el texto${k ? ' y responde ' + (it.type === 'dev' ? (k > 1 ? 'las preguntas' : 'la pregunta') : m) : ''}.</div>`, 1); add('', 0, { txt: p, go: `${P}parts.${p._j ?? j}.body` });
     };
     if (it.type === 'alt') {
       const col = ev.easy ? 1 : it.cols; let g = [];
       const sale = () => { if (g.length) add(`<div class="qr ${g.length < 2 ? 'u' : ''}">${g.join('')}</div>`); g = []; };
       it.parts.forEach((p, j) => {
-        const Q = `${P}parts.${j}.`;
+        const Q = `${P}parts.${p._j ?? j}.`;
         if (p.k === 'txt') { sale(); let k = 0; while (it.parts[j + 1 + k]?.k === 'q') k++; return texto(p, j, n, k); }
-        g.push(`<div class="q" data-go="${Q}q"><b class="n">${n++}.</b><p>${vac(p.q, 'Escribe la pregunta')}</p>${foto(p)}${p.a.map((x, k) => `<div class="a" data-go="${Q}a.${k}"><b>${LT[k]})</b><span>${vac(x, 'Alternativa')}</span></div>`).join('')}</div>`);
+        g.push(`<div class="q" data-go="${Q}q"><b class="n">${n++}.</b><p>${vac(p.q, 'Escribe la pregunta')}</p>${foto(p)}${p.a.map((x, k) => `<div class="a" data-go="${Q}a.${p._a?.[k] ?? k}"><b>${LT[k]})</b><span>${vac(x, 'Alternativa')}</span></div>`).join('')}</div>`);
         if (g.length >= col) sale();
       }); sale(); return;
     }
@@ -121,7 +134,7 @@ function piezas(ev) {
   return o;
 }
 function piezasPauta(ev) {
-  const o = [`<div class="top"><div><div>Pauta de corrección · uso docente</div><h1>${esc(ev.title)}</h1></div></div>`]; let n = 1;
+  const o = [`<div class="top"><div><div>Pauta de corrección · uso docente</div><h1>${esc(ev.title)}</h1></div>${ev.fl ? `<b class="fo">Forma ${ev.fl}</b>` : ''}</div>`]; let n = 1;
   ev.items.forEach((it, i) => {
     o.push(`<div class="it"><span>${ROM[i]}. ${esc(it.title)}</span><small>${pl(puntos(it), 'punto')}</small></div>`);
     if (it.type === 'dev') it.rows.forEach((r, j) => o.push(`<table class="tb"><tr><td class="k">${j + 1}</td><td>${br(r.q)}</td><td style="width:110pt">${pl(max1(r), 'punto')}${r.rub ? ', con rúbrica' : ''}</td></tr></table>`));
@@ -146,7 +159,7 @@ function paginar(ev, us, host) {
   function texto(u, prueba) {
     const t = u.txt, frs = [], cols = ev.easy || t.verse ? 1 : t.cols;
     const ps = trozos(t.body, t.verse ? /\n\s*\n/ : /\n/).map(x => nodo(`<p class="${t.verse ? 'st' : ''}">${br(x).replace(/—(?=[\p{L}¿¡])[^\s—<]+/gu, '<span class="nw">$&</span>')}</p>`));
-    const marco = pri => { const m = nodo(`<div class="tx c${cols}" data-go="${u.go}">${pri && t.title.trim() ? `<h3>${esc(t.title)}</h3>` : ''}${pri ? foto(t) : ''}<div class="cs"></div></div>`); B.append(m); frs.push(m); return m; };
+    const marco = pri => { const m = nodo(`<div class="tx c${cols}" data-go="${u.go}">${pri && t.title.trim() ? `<h3>${esc(t.title)}</h3>` : ''}${pri && t.src?.trim() ? `<div class="sr">${esc(t.src)}</div>` : ''}${pri ? foto(t) : ''}<div class="cs"></div></div>`); B.append(m); frs.push(m); return m; };
     let m = marco(true), c = m.querySelector('.cs');
     if (!ps.length && !t.img) c.append(nodo('<p class="vac">Pega o escribe el texto de lectura</p>'));
     if (prueba && !cabe(m)) { m.remove(); return null; }
@@ -178,12 +191,18 @@ function hoja(ev, base = {}) {
   const items = its.map(it => ({ type: it.type, n: cuantas(it), opt: it.type === 'alt' ? it.opt : it.type === 'vf' ? 2 : it.ord.length,
     ...(it.type === 'vf' && it.just ? { just: +it.just, jp: justif(it), jr: it.jr } : {}), ...(it.ord ? { ord: it.ord } : {}),
     title: it.type === 'sec' ? it.title + ': marca el número del hecho que va en cada lugar' : it.type === 'vf' && it.just ? it.title + (soloF(it) ? ': justifica solo las que marques como falsas' : ': marca y justifica tu respuesta') : it.type === 'par' ? it.title + ': marca la letra que corresponde a cada número' : it.title }));
-  const t = { code: 1, instr: '', date: '', tags: [], ...base, title: plain(ev.title) || 'Prueba sin nombre', subject: ev.subject, prof: ev.prof, cole: ev.cole, logo: ev.logo, forms: 1, devB: false, items,
+  const idsDe = x => x.items.filter(it => it.type !== 'dev' && cuantas(it)).flatMap(it => it.type === 'alt' ? it.parts.filter(p => p.k === 'q').map(p => p.id) : it.type === 'sec' ? it.rows.map((_, k) => it.id + '_' + k) : it.rows.map(r => r.id));
+  const ids = idsDe(ev), fb = ev.forms > 1 ? formaEv(ev, 1) : null, qb = fb && new Map(fb.items.flatMap(it => it.parts).filter(p => p.k === 'q').map(p => [p.id, p._a || null]));
+  const tx = its.flatMap(it => { let a = it.type === 'alt' ? '' : it.parts[0]?.tid || ''; return it.type === 'alt' ? it.parts.flatMap(p => p.k === 'txt' ? (a = p.tid, []) : [a]) : Array(cuantas(it)).fill(a); });
+  // ens: ensayo; tx y sk: texto y habilidad de cada pregunta; ofs y oas: orden de preguntas y alternativas en la forma B
+  const ex = { ...(ev.ens ? { ens: ev.ens, tx, sk: its.flatMap(it => it.type === 'alt' ? it.parts.filter(p => p.k === 'q').map(p => p.sk || '') : Array(cuantas(it)).fill('')), tt: Object.fromEntries(ev.items.flatMap(it => it.parts).filter(p => p.k === 'txt').map(p => [p.tid, { title: plain(p.title) || 'Texto sin título', type: p.tt || '' }])) } : {}),
+    ...(fb ? { ofs: [null, idsDe(fb).map(x => ids.indexOf(x))], ...(ev.mix ? { oas: [null, ids.map(x => qb.get(x) || null)] } : {}) } : {}) };
+  const t = { code: 1, instr: '', date: '', tags: [], ...base, title: plain(ev.title) || 'Prueba sin nombre', subject: ev.subject, prof: ev.prof, cole: ev.cole, logo: ev.logo, forms: fb ? 2 : 1, devB: false, items, ...ex,
     nQ: items.reduce((a, i) => a + i.n, 0), nOpt: items[0]?.opt || 4, keys: [its.flatMap(it => pauta(it).map(k => letra(it, k)))], pts: its.flatMap(it => Array(cuantas(it)).fill(+it.pts || 0)),
-    ids: its.flatMap(it => it.type === 'alt' ? it.parts.filter(p => p.k === 'q').map(p => p.id) : it.type === 'sec' ? it.rows.map((_, k) => it.id + '_' + k) : it.rows.map(r => r.id)),
+    ids,
     dev: dev.map((r, i) => ({ id: r.id, name: `${dev.length > 1 ? i + 1 + '. ' : ''}${plain(r.q).replace(/\s+/g, ' ')}`, max: max1(r), esp: Math.min(28, +r.esp || 0), rub: r.rub ? r.rub.rows.map(x => `${plain(x.c)}: ${x.d.map((d, k) => `${r.rub.lv[k].p} = ${plain(d)}`).join('; ')}`).join('\n') : '' })) };
   // si esta firma cambia, las hojas ya impresas dejan de servir
-  t.fir = JSON.stringify([OMR.layoutHash(t), items.map(i => [i.type, i.n, i.opt, i.just || 0, i.ord || 0]), t.ids, t.dev.map(d => [d.id, d.max])]);
+  t.fir = JSON.stringify([OMR.layoutHash(t), items.map(i => [i.type, i.n, i.opt, i.just || 0, i.ord || 0]), t.ids, t.dev.map(d => [d.id, d.max]), ...(fb ? [t.ofs, t.oas || 0] : [])]);
   return t;
 }
 /* Preguntas pegadas desde Word: "1. …" y luego "A) …". Un asterisco marca la correcta. */
