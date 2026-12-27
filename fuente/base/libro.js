@@ -68,7 +68,7 @@ function lbNotas(c, e) {
   const a = e.ac && get('n-' + e.ac), no = a?.cerr;
   dlg.innerHTML = `<h2 style="margin:0 0 6px">${h(e.title)}</h2><p class="s">${h([fecha(e.date), a && `Dentro de «${a.title}»`, !a && SEM[e.sem], !a && !e.on && 'No cuenta para el promedio', e.cont].filter(Boolean).join(' · '))}</p>
   <p>${no ? 'La acumulativa está cerrada. Vuelve a abrirla para cambiar estas notas.' : 'Escribe 55 para poner 5,5. Las notas se guardan solas; deja vacío lo pendiente. Con Enter pasas a la siguiente.'}</p>
-  <table><tbody>${c.students.map(s => `<tr><td class="n" style="width:44px">${s.n}</td><td>${h(s.name)}</td><td style="width:104px"><input data-c="lbN" data-e="${h(e.id)}" data-k="${c.id}" data-n="${s.n}" inputmode="decimal" autocomplete="off" maxlength="4" style="width:84px;margin:0;text-align:right" value="${e.g[s.n]?.v == null ? '' : nf(e.g[s.n].v)}" ${no ? 'disabled' : ''} aria-label="Nota de ${h(s.name)}"></td></tr>`).join('')}</tbody></table>
+  <table><tbody>${c.students.map(s => `<tr><td class="n" style="width:44px">${s.n}</td><td>${h(s.name)}</td><td style="width:104px"><input data-c="lbN" data-e="${h(e.id)}" data-k="${c.id}" data-n="${s.n}" inputmode="decimal" autocomplete="off" maxlength="4" style="width:84px;margin:0;text-align:right" value="${e.g[s.n]?.v == null ? '' : nf(e.g[s.n].v)}" data-o="${e.g[s.n]?.v == null ? '' : nf(e.g[s.n].v)}" ${no ? 'disabled' : ''} aria-label="Nota de ${h(s.name)}"></td></tr>`).join('')}</tbody></table>
   <div class="row pie"><button class="pri" data-a="closeD">Listo</button>${no ? '' : `<button data-a="lbEd" data-id="${h(e.id)}">Editar datos</button><button class="lnk" data-a="lbDel" data-id="${h(e.id)}">Eliminar</button>`}</div>`; if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0; dlg.querySelector('input:enabled')?.focus();
 }
 const lbBusca = id => evals(C(cur.id)).find(e => e.id === id), lbCambia = (id, x) => put('n-' + id, { ...get('n-' + id), ...x });
@@ -100,7 +100,7 @@ Object.assign(chg, {
   lbTrae(e) { if (!e.value) return; lbMete(lbBusca(e.value), { ac: cur.tab.slice(3) }); render(); },
   lbN(e) {
     const { e: id, k, n } = e.dataset, v = leeNota(e.value), old = get(`r-${id}-${k}`)?.res[n]?.v ?? null; e.setAttribute('aria-invalid', Number.isNaN(v)); if (Number.isNaN(v)) return toast('Escribe una nota de 1,0 a 7,0.');
-    e.value = v == null ? '' : nf(v); if (v !== old && get('n-' + id)) change([[`r-${id}-${k}|${n}`, v == null ? null : { n: +n, v }]]);
+    e.value = e.dataset.o = v == null ? '' : nf(v); if (v !== old && get('n-' + id)) change([[`r-${id}-${k}|${n}`, v == null ? null : { n: +n, v }]]);
   }
 });
 document.addEventListener('submit', e => {
@@ -112,7 +112,7 @@ document.addEventListener('submit', e => {
   dlg.close(); if (nuevo) location.hash = `c-${cur.id}-ac_${id}`; else render();
 });
 document.addEventListener('keydown', e => { if (e.key !== 'Enter' || e.target.dataset?.c !== 'lbN') return; e.preventDefault(); const l = [...dlg.querySelectorAll('[data-c=lbN]')], x = l[l.indexOf(e.target) + 1]; if (x) { x.focus(); x.select(); } else e.target.blur(); });
-dlg.addEventListener('close', () => { const l = dlg.querySelectorAll('[data-c=lbN]:enabled'); if (dlg.open || !l.length) return; l.forEach(e => { if (!Number.isNaN(leeNota(e.value))) chg.lbN(e); }); dlg.innerHTML = ''; if (cur.v === 'c') render(); });
+dlg.addEventListener('close', () => { const l = dlg.querySelectorAll('[data-c=lbN]:enabled'); if (dlg.open || !l.length) return; l.forEach(e => { if (e.value !== e.dataset.o && !Number.isNaN(leeNota(e.value))) chg.lbN(e); }); /* solo lo escrito aquí: lo demás pudo cambiar en otro equipo */ dlg.innerHTML = ''; if (cur.v === 'c') render(); });
 
 function lbExcel(c) {
   if (!window.XLSX) return toast('El módulo de Excel aún se está cargando. Inténtalo en unos segundos.');
