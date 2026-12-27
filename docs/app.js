@@ -15,7 +15,7 @@ const opt = (v, t, s) => `<option value="${h(v)}"${v === s ? ' selected' : ''}>$
    Cada elemento se guarda con su hora de cambio. Los resultados van por estudiante,
    así dos equipos pueden corregir el mismo curso a la vez y luego juntarse. */
 let docs = {}, meta = {}, idb = null, bad = '', clockMax = 0, link = '', writes = 0;
-const KEY = /^(?:[ctgebon]-[\w]+|r-[\w]+-[\w]+\|\d{1,2})$/;
+const KEY = /^(?:[ctgebonu]-[\w]+|r-[\w]+-[\w]+\|\d{1,2})$/;
 const tx = (st, mode, fn) => new Promise((ok, no) => { const t = idb.transaction(st, mode), r = fn(t.objectStore(st)); t.oncomplete = () => ok(r?.result); t.onerror = t.onabort = () => no(t.error); });
 const conf = { get: k => tx('conf', 'readonly', s => s.get(k)), set: (k, v) => tx('conf', 'readwrite', s => v == null ? s.delete(k) : s.put(v, k)) };
 function openDb() {
@@ -188,14 +188,16 @@ const cidOf = t => t.courses.includes(selCourse) && C(selCourse) ? selCourse : t
 function route() { const p = (location.hash.slice(1) || 'pruebas').split('-'); return { v: p[0], id: p[1], tab: p[2] }; }
 function render() {
   lbGuarda(); const r = route(); if (stream && !(r.v === 'p' && r.tab === 'escanear')) stopCam();
-  cur = r; const fr = $('#elab'), enEd = r.v === 'p' && r.tab === 'elaborar' && T(r.id)?.ev;
-  if (fr) { if (enEd && fr.dataset.id === r.id && get('e-' + r.id)) { $('#edT').textContent = T(r.id).title; fr.contentWindow.abrir?.(); return sync(); } try { fr.contentWindow.flush?.(); } catch {} }
+  cur = r; const fr = $('#elab'), enG = r.v === 'guia' && G(r.id), enEd = enG || r.v === 'p' && r.tab === 'elaborar' && T(r.id)?.ev;
+  if (fr) { if (enEd && fr.dataset.id === r.id && (enG || get('e-' + r.id))) { $('#edT').textContent = enG ? enG.title || 'Guía sin nombre' : T(r.id).title; fr.contentWindow.abrir?.(); return sync(); } try { fr.contentWindow.flush?.(); } catch {} }
   document.body.classList.toggle('ed', !!enEd);
-  const nav = r.v === 'p' ? 'pruebas' : r.v === 'c' ? 'cursos' : r.v;
+  const nav = r.v === 'p' ? 'pruebas' : r.v === 'c' ? 'cursos' : r.v === 'guia' ? 'guias' : r.v;
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.n === nav));
   let html;
   if (r.v === 'p' && T(r.id)) html = vTest(T(r.id), r.tab || (T(r.id).ev && !hayPauta(T(r.id)) ? 'elaborar' : 'escanear'));
   else if (r.v === 'c' && C(r.id)) html = vCourse(C(r.id));
+  else if (enG) html = vGuia(enG);
+  else if (r.v === 'guias' || r.v === 'guia') html = vGuias();
   else if (r.v === 'libro') html = vLibro();
   else if (r.v === 'cursos') html = vCourses();
   else if (r.v === 'datos') html = vData();
@@ -719,7 +721,7 @@ const chg = {
     } catch { toast('No se pudo leer ese archivo.'); }
   },
   async rest(e) {
-    try { const j = JSON.parse(await e.files[0].text()); if (j.app !== 'lapiz-mina') throw 0; const k = Object.entries(j.docs).filter(([i, v]) => /^[ctrgebon]-[\w-]+$/.test(i) && v && typeof v === 'object'); if (!await ask(`El respaldo tiene ${k.length} elementos. Se sumarán a tus datos y reemplazarán los que coincidan.`, 'Recuperar')) return; k.forEach(([i, v]) => put(i, v)); render(); toast('Respaldo recuperado'); } catch { toast('Ese archivo no es un respaldo de Lápiz Mina.'); }
+    try { const j = JSON.parse(await e.files[0].text()); if (j.app !== 'lapiz-mina') throw 0; const k = Object.entries(j.docs).filter(([i, v]) => /^[ctrgebonu]-[\w-]+$/.test(i) && v && typeof v === 'object'); if (!await ask(`El respaldo tiene ${k.length} elementos. Se sumarán a tus datos y reemplazarán los que coincidan.`, 'Recuperar')) return; k.forEach(([i, v]) => put(i, v)); render(); toast('Respaldo recuperado'); } catch { toast('Ese archivo no es un respaldo de Lápiz Mina.'); }
   }
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b && !b.disabled) act[b.dataset.a]?.(b); });
@@ -1087,6 +1089,39 @@ function lbExcel(c) {
   for (const a of b.cols.filter(e => e.k === 'a')) hoja(a.title, [[`Acumulativa: ${a.title}${a.cerr ? '' : ' (abierta)'}`], ['', 'Fecha', ...a.sub.map(e => dia(e.date))], ['N°', 'Estudiante', ...a.sub.map(e => e.title), 'Resultado'], ...c.students.map(s => [s.n, s.name, ...a.sub.map(e => val(e, s.n)), a.g[s.n].v ?? ''])], [5, 32, ...a.sub.map(() => 18), 12], 1);
   save(`Calificaciones ${[c.name, b.nom, b.y].filter(Boolean).join(' ')}.xlsx`, XLSX.write(wb, { type: 'array', bookType: 'xlsx' }));
 }
+
+/* ================= Guías =================
+   u-<id> guarda la guía completa: { id, at, mod, mo, title, etq, ev }. Se escribe en guia.html, con el mismo formato impreso de las pruebas. */
+const guias = () => all('u-').sort((a, b) => (b.mod || b.at) - (a.mod || a.at)), G = id => get('u-' + id);
+const MOLDES = [['contenido', 'Guía de contenido', 'Explicación, concepto clave, ejemplo, práctica y cierre'], ['lectura', 'Guía de lectura', 'Texto, vocabulario, preguntas por habilidad y escritura'], ['ejercicios', 'Guía de ejercicios', 'Recordatorio y actividades variadas'], ['blanco', 'En blanco', 'Agregas solo las piezas que necesites']];
+const dia_ = t => { const d = new Date(t), z = x => String(x).padStart(2, '0'); return `${z(d.getDate())}-${z(d.getMonth() + 1)}-${d.getFullYear()}`; };
+function vGuias() {
+  const l = guias();
+  if (!l.length) return `<h1>Guías</h1><p>Crea guías de contenido, de lectura o de ejercicios con el mismo formato de tus pruebas. Se responden en la misma hoja y tienen su pauta aparte.</p><button class="pri" data-a="guNew">Crear una guía</button>`;
+  return `<div class="row sp"><h1>Guías</h1><button class="pri" data-a="guNew">Crear una guía</button></div><ul class="list gul">${l.map(g => `<li><a class="item" href="#guia-${g.id}"><div><b>${h(g.title || 'Guía sin nombre')}</b><br><span class="s">${h([g.etq, 'Cambiada el ' + dia_(g.mod || g.at)].filter(Boolean).join(' · '))}</span></div></a><div class="row"><button data-a="guDup" data-id="${g.id}" aria-label="Duplicar ${h(g.title)}">Duplicar</button><button class="lnk" data-a="guDel" data-id="${g.id}" aria-label="Eliminar ${h(g.title)}">Eliminar</button></div></li>`).join('')}</ul>`;
+}
+const vGuia = g => `<div class="row edh"><h1 id="edT">${h(g.title || 'Guía sin nombre')}</h1><div class="tabs"><a href="#guias">Volver a mis guías</a></div></div><iframe id="elab" data-id="${g.id}" src="guia.html" title="Editor de la guía"></iframe>`;
+/* Puente con el editor de guías */
+window.guias = {
+  img: id => window.elaborar.img(id), subir: (f, logo) => window.elaborar.subir(f, logo), archivo: save, banco: () => clone(banco()),
+  datos() {
+    const g = G($('#elab')?.dataset.id || cur.id);
+    return { ev: g?.ev || null, mo: g?.mo, def: g?.def || {}, cursos: courses().map(c => ({ id: c.id, name: c.name, cole: c.cole || '', logo: c.logo || '' })) };
+  },
+  guardar(ev) {
+    const id = $('#elab')?.dataset.id, g = id && G(id); if (!g) return; const { def, ...x } = g, title = ev.title.trim();
+    put('u-' + id, { ...x, ev, title, etq: ev.etq.trim(), mod: Date.now() }); if (cur.id === id && $('#edT')) $('#edT').textContent = title || 'Guía sin nombre';
+  }
+};
+Object.assign(act, {
+  guNew() { dlg.innerHTML = `<form id="guF"><h1>Crear una guía</h1><br><label>Nombre de la guía<input id="gu_t" required maxlength="80" placeholder="El narrador: quién cuenta la historia"></label><br><fieldset class="tipo"><legend><b>Con qué quieres partir</b></legend>${MOLDES.map(([k, n, d], i) => `<label><input type="radio" name="mo" value="${k}" ${i ? '' : 'checked'}><span><b>${n}</b><small>${d}</small></span></label>`).join('')}</fieldset><p class="s">El molde trae los títulos puestos. Después puedes quitar, agregar o mover cualquier parte.</p><div class="row"><button class="pri">Empezar a escribir</button><button type="button" data-a="closeD">Cancelar</button></div></form>`; dlg.showModal(); $('#gu_t').focus(); },
+  guDup(b) { const g = clone(G(b.dataset.id)), id = uid(), title = 'Copia de ' + (g.title || 'guía sin nombre'); put('u-' + id, { ...g, id, at: Date.now(), mod: Date.now(), title, ...(g.ev ? { ev: { ...g.ev, title } } : {}) }); location.hash = 'guia-' + id; setTimeout(() => toast('Guía duplicada'), 60); },
+  async guDel(b) { const g = G(b.dataset.id); if (!await ask(`Se eliminará la guía «${g.title || 'sin nombre'}». No se puede deshacer.`, 'Eliminar guía')) return; const im = imgs(g.ev); del('u-' + g.id); limpiaImg(im); render(); }
+});
+document.addEventListener('submit', e => {
+  const f = e.target; if (f.id !== 'guF') return; const id = uid(), at = Date.now(), title = $('#gu_t').value.trim(), l = guias().find(g => g.ev)?.ev || tests().find(x => x.id !== 'ejemploprueba' && (x.prof || x.cole || x.logo)) || {}, cs = courses().filter(c => c.cole || c.logo), c = cs.length && new Set(cs.map(c => c.cole + '|' + c.logo)).size === 1 ? cs[0] : {};
+  put('u-' + id, { id, at, mod: at, mo: f.mo.value, title, etq: '', def: { title, prof: l.prof || '', cole: l.cole || c.cole || '', logo: l.logo || c.logo || '', subject: l.subject || 'Lengua y Literatura', nivel: l.nivel || '', paper: l.paper || 'oficio' } }); dlg.close(); location.hash = 'guia-' + id;
+});
 
 Object.assign(act, {
   async install() { installEv?.prompt(); await installEv?.userChoice; installEv = null; render(); },

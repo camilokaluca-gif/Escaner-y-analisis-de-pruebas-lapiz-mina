@@ -164,7 +164,7 @@ function piezasPauta(ev) {
 const nodo = h => { const d = document.createElement('div'); d.innerHTML = h; return d.firstElementChild; };
 function paginar(ev, us, host) {
   const pages = []; let B, lim;
-  const nueva = () => { const p = nodo(`<div class="pg ${ev.paper === 'oficio' ? 'of' : ''} ${ev.easy ? 'ez' : ''}"><div class="b"></div><div class="no">${pages.length + 1}</div></div>`); host.append(p); pages.push(p); B = p.firstElementChild; lim = B.getBoundingClientRect().bottom - 3; };
+  const nueva = () => { const p = nodo(`<div class="pg ${ev.paper === 'oficio' ? 'of' : ''} ${ev.easy ? 'ez' : ''}${ev.gu ? ' gu' : ''}"><div class="b"></div><div class="no">${pages.length + 1}</div></div>`); host.append(p); pages.push(p); B = p.firstElementChild; lim = B.getBoundingClientRect().bottom - 3; };
   const cabe = e => e.getBoundingClientRect().bottom <= lim; host.replaceChildren(); nueva();
   for (let i = 0; i < us.length; i++) {
     const g = [us[i]]; while (us[i].keep && us[i + 1]) g.push(us[++i]);
@@ -176,7 +176,7 @@ function paginar(ev, us, host) {
   function texto(u, prueba) {
     const t = u.txt, frs = [], cols = ev.easy || t.verse ? 1 : t.cols;
     const ps = trozos(t.body, t.verse ? /\n\s*\n/ : /\n/).map(x => nodo(`<p class="${t.verse ? 'st' : ''}">${br(x).replace(/—(?=[\p{L}¿¡])[^\s—<]+/gu, '<span class="nw">$&</span>')}</p>`));
-    const marco = pri => { const m = nodo(`<div class="tx c${cols}" data-go="${u.go}">${pri && t.title.trim() ? `<h3>${esc(t.title)}</h3>` : ''}${pri && t.src?.trim() ? `<div class="sr">${esc(t.src)}</div>` : ''}${pri ? foto(t) : ''}<div class="cs"></div></div>`); B.append(m); frs.push(m); return m; };
+    const marco = pri => { const m = nodo(`<div class="tx c${cols}${ev.gu && !t.num ? ' sn' : ''}" data-go="${u.go}">${pri && t.title.trim() ? `<h3>${esc(t.title)}</h3>` : ''}${pri && t.src?.trim() ? `<div class="sr">${esc(t.src)}</div>` : ''}${pri ? foto(t) : ''}<div class="cs"></div></div>`); B.append(m); frs.push(m); return m; };
     let m = marco(true), c = m.querySelector('.cs');
     if (!ps.length && !t.img) c.append(nodo('<p class="vac">Pega o escribe el texto de lectura</p>'));
     if (prueba && !cabe(m)) { m.remove(); return null; }

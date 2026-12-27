@@ -145,14 +145,16 @@ const cidOf = t => t.courses.includes(selCourse) && C(selCourse) ? selCourse : t
 function route() { const p = (location.hash.slice(1) || 'pruebas').split('-'); return { v: p[0], id: p[1], tab: p[2] }; }
 function render() {
   lbGuarda(); const r = route(); if (stream && !(r.v === 'p' && r.tab === 'escanear')) stopCam();
-  cur = r; const fr = $('#elab'), enEd = r.v === 'p' && r.tab === 'elaborar' && T(r.id)?.ev;
-  if (fr) { if (enEd && fr.dataset.id === r.id && get('e-' + r.id)) { $('#edT').textContent = T(r.id).title; fr.contentWindow.abrir?.(); return sync(); } try { fr.contentWindow.flush?.(); } catch {} }
+  cur = r; const fr = $('#elab'), enG = r.v === 'guia' && G(r.id), enEd = enG || r.v === 'p' && r.tab === 'elaborar' && T(r.id)?.ev;
+  if (fr) { if (enEd && fr.dataset.id === r.id && (enG || get('e-' + r.id))) { $('#edT').textContent = enG ? enG.title || 'Guía sin nombre' : T(r.id).title; fr.contentWindow.abrir?.(); return sync(); } try { fr.contentWindow.flush?.(); } catch {} }
   document.body.classList.toggle('ed', !!enEd);
-  const nav = r.v === 'p' ? 'pruebas' : r.v === 'c' ? 'cursos' : r.v;
+  const nav = r.v === 'p' ? 'pruebas' : r.v === 'c' ? 'cursos' : r.v === 'guia' ? 'guias' : r.v;
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.n === nav));
   let html;
   if (r.v === 'p' && T(r.id)) html = vTest(T(r.id), r.tab || (T(r.id).ev && !hayPauta(T(r.id)) ? 'elaborar' : 'escanear'));
   else if (r.v === 'c' && C(r.id)) html = vCourse(C(r.id));
+  else if (enG) html = vGuia(enG);
+  else if (r.v === 'guias' || r.v === 'guia') html = vGuias();
   else if (r.v === 'libro') html = vLibro();
   else if (r.v === 'cursos') html = vCourses();
   else if (r.v === 'datos') html = vData();
@@ -663,7 +665,7 @@ const chg = {
     } catch { toast('No se pudo leer ese archivo.'); }
   },
   async rest(e) {
-    try { const j = JSON.parse(await e.files[0].text()); if (j.app !== 'lapiz-mina') throw 0; const k = Object.entries(j.docs).filter(([i, v]) => /^[ctrgebon]-[\w-]+$/.test(i) && v && typeof v === 'object'); if (!await ask(`El respaldo tiene ${k.length} elementos. Se sumarán a tus datos y reemplazarán los que coincidan.`, 'Recuperar')) return; k.forEach(([i, v]) => put(i, v)); render(); toast('Respaldo recuperado'); } catch { toast('Ese archivo no es un respaldo de Lápiz Mina.'); }
+    try { const j = JSON.parse(await e.files[0].text()); if (j.app !== 'lapiz-mina') throw 0; const k = Object.entries(j.docs).filter(([i, v]) => /^[ctrgebonu]-[\w-]+$/.test(i) && v && typeof v === 'object'); if (!await ask(`El respaldo tiene ${k.length} elementos. Se sumarán a tus datos y reemplazarán los que coincidan.`, 'Recuperar')) return; k.forEach(([i, v]) => put(i, v)); render(); toast('Respaldo recuperado'); } catch { toast('Ese archivo no es un respaldo de Lápiz Mina.'); }
   }
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b && !b.disabled) act[b.dataset.a]?.(b); });
