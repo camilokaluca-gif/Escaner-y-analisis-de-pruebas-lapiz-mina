@@ -187,7 +187,7 @@ let cur = {}, selCourse = '', selForm = 0;
 const cidOf = t => t.courses.includes(selCourse) && C(selCourse) ? selCourse : t.courses.find(i => C(i)) || '';
 function route() { const p = (location.hash.slice(1) || 'pruebas').split('-'); return { v: p[0], id: p[1], tab: p[2] }; }
 function render() {
-  const r = route(); if (stream && !(r.v === 'p' && r.tab === 'escanear')) stopCam();
+  lbGuarda(); const r = route(); if (stream && !(r.v === 'p' && r.tab === 'escanear')) stopCam();
   cur = r; const fr = $('#elab'), enEd = r.v === 'p' && r.tab === 'elaborar' && T(r.id)?.ev;
   if (fr) { if (enEd && fr.dataset.id === r.id && get('e-' + r.id)) { $('#edT').textContent = T(r.id).title; fr.contentWindow.abrir?.(); return sync(); } try { fr.contentWindow.flush?.(); } catch {} }
   document.body.classList.toggle('ed', !!enEd);
@@ -195,7 +195,8 @@ function render() {
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.n === nav));
   let html;
   if (r.v === 'p' && T(r.id)) html = vTest(T(r.id), r.tab || (T(r.id).ev && !hayPauta(T(r.id)) ? 'elaborar' : 'escanear'));
-  else if (r.v === 'c' && C(r.id)) html = vCourse(C(r.id), r.tab);
+  else if (r.v === 'c' && C(r.id)) html = vCourse(C(r.id));
+  else if (r.v === 'libro') html = vLibro();
   else if (r.v === 'cursos') html = vCourses();
   else if (r.v === 'datos') html = vData();
   else if (r.v === 'ensayos') html = vEns(r.id);
@@ -974,92 +975,105 @@ function libro(c) {
   const fila = n => { const p = S.map(l => prom(l.filter(e => e.on).map(e => e.g[n]?.v))); return { p, a: p[0] && p[1] ? prom([p[0].v, p[1].v]) : null }; };
   return { ev, ys, y, asig: m, s, cols, S, fila, nom: m.get(s) || '' };
 }
-const nt = v => v == null ? '–' : nf(v), celda = (e, n) => { const g = e.g[n]; return `<td class="n ${e.on || e.ac ? g?.v < 4 ? 'low' : '' : 'nc'}">${g?.p ? '<span class="s" title="Falta corregir una parte de la prueba">pend.</span>' : nt(g?.v)}</td>`; }, pcel = p => `<td class="n pr">${p ? `<b class="${p.v < 4 ? 'low' : ''}">${nf(p.v)}</b><small>${nf(p.x, 2)}</small>` : '–'}</td>`;
-const cab = (c, e) => `<th class="ev n">${e.k === 'a' ? `<a href="#c-${c.id}-ac_${e.id}">${h(e.title)}</a>` : `<button data-a="lbEv" data-id="${h(e.id)}">${h(e.title)}</button>`}<small>${e.k === 'a' ? `Acumulativa${e.cerr ? '' : ', abierta'}` : fecha(e.date)}${!e.on && !e.ac && e.k !== 'a' ? ', no cuenta' : ''}</small></th>`;
-const nomb = s => `<td class="n">${s.n}</td><td class="nm">${h(s.name)}</td>`;
+const nt = v => v == null ? '–' : nf(v), pval = p => p?.v == null ? '–' : `<b class="${p.v < 4 ? 'low' : ''}">${nf(p.v)}</b><small>${nf(p.x, 2)}</small>`;
+const celular = matchMedia('(max-width:640px)'); celular.addEventListener('change', () => cur.v === 'libro' && render());
+Object.assign(lib, { sem: 0, ac: '', e: '' }); // sem: 1, 2 o 3 (anual); ac: acumulativa desplegada; e: evaluación a la vista en el celular
+const ultimo = { get v() { try { return localStorage.getItem('lm-libro'); } catch { return ''; } }, set v(x) { try { localStorage.setItem('lm-libro', x); } catch {} } };
+const lbC = () => C(cur.id) || C(ultimo.v) || courses()[0], lbBusca = id => evals(lbC()).find(e => e.id === id);
 
-function vCourse(c, tab = '') {
-  if (tab.startsWith('ac_')) { const a = evals(c).find(e => e.k === 'a' && e.id === tab.slice(3)); if (a) return vAcum(c, a); }
-  const est = tab === 'estudiantes' || !c.students.length;
+function vCourse(c) {
   return `<div class="row sp"><h1>${h(c.name)}</h1><button data-a="renC">Editar curso y logo</button></div><p class="s">${h([c.cole, c.students.length + ' estudiantes', logoOf(c.logo) ? 'con logo' : 'sin logo propio'].filter(Boolean).join(' · '))}</p>
-  <div class="tabs"><a href="#c-${c.id}" class="${est ? '' : 'on'}">Calificaciones</a><a href="#c-${c.id}-estudiantes" class="${est ? 'on' : ''}">Estudiantes</a></div>${est ? vLista(c) : vLibro(c)}`;
-}
-const vLista = c => `${c.students.length ? `<table><thead><tr><th class="n" style="width:48px">N°</th><th>Estudiante</th></tr></thead><tbody>${c.students.map(s => `<tr data-a="stu" data-n="${s.n}" tabindex="0"><td class="n">${s.n}</td><td>${h(s.name)}</td></tr>`).join('')}</tbody></table><p class="s" style="margin-top:8px">Toca un nombre para corregirlo o quitarlo. El número de lista se mantiene, porque une a cada estudiante con sus hojas.</p>` : '<p>Agrega a tus estudiantes para empezar a registrar calificaciones.</p>'}
+  ${c.students.length ? `<p><a href="#libro-${c.id}" style="color:var(--red);font-weight:600">Ver sus notas en el Libro</a></p><table><thead><tr><th class="n" style="width:48px">N°</th><th>Estudiante</th></tr></thead><tbody>${c.students.map(s => `<tr data-a="stu" data-n="${s.n}" tabindex="0"><td class="n">${s.n}</td><td>${h(s.name)}</td></tr>`).join('')}</tbody></table><p class="s" style="margin-top:8px">Toca un nombre para corregirlo o quitarlo. El número de lista se mantiene, porque une a cada estudiante con sus hojas.</p>` : ''}
   <h2>Agregar estudiantes</h2><form id="addS"><label>Uno por línea<textarea id="as_list" rows="4"></textarea></label><div class="row" style="margin-top:12px"><button class="pri">Agregar</button><button type="button" class="lnk" data-a="delC">Eliminar curso</button></div></form>`;
-function vLibro(c) {
-  const b = libro(c), dos = b.S[0].length && b.S[1].length, sel = (id, l, v, t) => `<label>${t}<select data-c="${id}" style="min-width:180px">${l.map(([k, x]) => opt(k, x, v)).join('')}</select></label>`;
-  return `<div class="row" style="align-items:end">${b.asig.size > 1 ? sel('lbS', [...b.asig], b.s, 'Asignatura') : ''}${b.ys.length > 1 ? sel('lbY', b.ys.map(y => [y, y]), b.y, 'Año') : ''}<button class="pri" data-a="lbNew">Agregar calificación</button><button data-a="lbAc">Crear acumulativa</button>${b.cols.length ? '<button data-a="lbXls">Descargar Excel</button>' : ''}</div>
-  ${!b.cols.length ? '<p style="margin-top:18px">Aún no hay calificaciones. Las pruebas de Lápiz Mina aparecen solas cuando corriges la primera hoja. Las demás se agregan aquí.</p>' : `<div class="scroll lb"><table><thead><tr><th colspan="2" class="nm0"></th>${b.S.map((l, i) => l.length ? `<th class="gs" colspan="${l.length + 1}">${SEM[i + 1]}</th>` : '').join('')}${dos ? '<th class="gs"></th>' : ''}</tr><tr><th class="n">N°</th><th class="nm">Estudiante</th>${b.S.map(l => l.length ? l.map(e => cab(c, e)).join('') + '<th class="n pr">Promedio</th>' : '').join('')}${dos ? '<th class="n pr">Anual</th>' : ''}</tr></thead><tbody>${c.students.map(s => { const f = b.fila(s.n); return `<tr>${nomb(s)}${b.S.map((l, i) => l.length ? l.map(e => celda(e, s.n)).join('') + pcel(f.p[i]) : '').join('')}${dos ? pcel(f.a) : ''}</tr>`; }).join('')}</tbody></table></div>
-  <p class="s" style="margin-top:10px">Toca el nombre de una evaluación para abrirla. Los promedios se aproximan a un decimal; abajo, en pequeño, van con dos decimales sin aproximar.${b.cols.some(e => e.k === 't') ? ' Las notas de Lápiz Mina se corrigen en su prueba.' : ''}</p>`}`;
 }
-function vAcum(c, a) {
-  const b = libro(c), otras = a.cerr ? [] : b.ev.filter(e => e.k !== 'a' && !e.ac && e.date.slice(0, 4) === a.date.slice(0, 4) && (!nor(e.s) || !nor(a.s) || nor(e.s) === nor(a.s)));
-  return `<p><a href="#c-${c.id}" style="color:var(--red);font-weight:600">Volver a calificaciones</a></p><h1>${h(a.title)}</h1><p class="s">${h([`Acumulativa de ${c.name}`, a.s, SEM[a.sem], a.cont].filter(Boolean).join(' · '))}</p>
-  <div class="box" style="margin:14px 0"><p style="margin:0 0 12px">${a.cerr ? '<b>Cerrada.</b> Su resultado cuenta como una nota en el promedio del semestre.' : '<b>Abierta.</b> Todavía no cuenta para el promedio. Ciérrala cuando estén todas sus notas.'}</p><div class="row">${a.cerr ? '<button data-a="lbAbre">Volver a abrir</button>' : `<button class="pri" data-a="lbNew">Agregar calificación</button><button data-a="lbCierra">Cerrar acumulativa</button>`}<button data-a="lbEdA">Editar datos</button><button class="lnk" data-a="lbDelA">Eliminar</button></div></div>
-  ${otras.length ? `<label style="max-width:420px">Incluir una evaluación que ya está en el libro<select data-c="lbTrae">${opt('', 'Elegir…', '')}${otras.map(e => opt(e.id, `${e.title} (${fecha(e.date)})`, '')).join('')}</select></label>` : ''}
-  ${a.sub.length ? `<div class="scroll lb"><table><thead><tr><th class="n">N°</th><th class="nm">Estudiante</th>${a.sub.map(e => cab(c, e)).join('')}<th class="n pr">Resultado</th></tr></thead><tbody>${c.students.map(s => { const g = a.g[s.n]; return `<tr>${nomb(s)}${a.sub.map(e => e.g[s.n]?.v == null ? '<td class="n"><span class="tag">falta</span></td>' : celda(e, s.n)).join('')}${pcel(g.v == null ? null : g)}</tr>`; }).join('')}</tbody></table></div><p class="s" style="margin-top:10px">Se promedian las notas que cada estudiante tiene. Si a una que falta le corresponde un 1,0, escríbelo.</p>` : '<p>Aún no tiene calificaciones.</p>'}`;
+function vLibro() {
+  const c = lbC(), tit = '<h1>Libro de notas</h1>'; if (!c) return `${tit}<p>Primero crea un curso con su lista de estudiantes.</p><a class="btn pri" href="#cursos">Ir a Cursos</a>`;
+  ultimo.v = c.id; const b = libro(c), sel = (id, l, v, t) => `<label>${t}<select data-c="${id}">${l.map(([k, x]) => opt(k, x, v)).join('')}</select></label>`;
+  if (!lib.sem) { const k = semDe(today()); lib.sem = b.S[k - 1].length || !b.S[2 - k].length ? k : 3 - k; }
+  const arriba = `${tit}<div class="row lbf">${sel('lbCu', courses().map(x => [x.id, x.name]), c.id, 'Curso')}${b.asig.size > 1 ? sel('lbS', [...b.asig], b.s, 'Asignatura') : ''}${b.ys.length > 1 ? sel('lbY', b.ys.map(y => [y, y]), b.y, 'Año') : ''}</div>`;
+  if (!c.students.length) return `${arriba}<p style="margin-top:18px">Este curso aún no tiene estudiantes.</p><a class="btn pri" href="#c-${c.id}">Agregar estudiantes</a>`;
+  const k = lib.sem, l = b.S[k - 1] || [], barra = `<div class="row sp lbb"><div class="seg" role="group" aria-label="Período">${['1.er semestre', '2.º semestre', 'Anual'].map((x, i) => `<button data-a="lbSem" data-v="${i + 1}" aria-pressed="${k === i + 1}">${x}</button>`).join('')}</div><div class="row">${b.cols.length ? '<button data-a="lbXls">Descargar Excel</button>' : ''}${k < 3 ? '<button class="pri" data-a="lbNew">Agregar</button>' : ''}</div></div>`;
+  const nom = s => `<td class="nm"><i>${s.n}</i>${h(s.name)}</td>`, tabla = (cab, fila) => `<div class="scroll lb"><table><thead><tr><th class="nm"><i>N°</i>Estudiante</th>${cab}</tr></thead><tbody>${c.students.map(s => `<tr data-n="${s.n}">${nom(s)}${fila(s.n)}</tr>`).join('')}</tbody></table></div>`;
+  if (k === 3) return arriba + barra + (b.cols.length ? tabla(['1.er sem.', '2.º sem.', 'Anual'].map((x, i) => `<th class="n ${i > 1 ? 'pr' : ''}">${x}</th>`).join(''), n => { const f = b.fila(n); return [...f.p, f.a].map((p, i) => `<td class="n ${i > 1 ? 'pr' : ''}">${pval(p)}</td>`).join(''); }) + '<p class="s lbp">El promedio anual sale de los dos semestres ya aproximados. Aparece cuando hay notas en ambos.</p>' : '<p class="lbv">Todavía no hay notas este año.</p>');
+  if (!l.length) return `${arriba}${barra}<div class="lbv"><p><b>Aún no hay notas en el ${SEM[k]}.</b></p><p>Toca «Agregar» para crear la primera evaluación. Las pruebas de Lápiz Mina aparecen solas cuando corriges la primera hoja.</p></div>`;
+  // en el celular se ve una evaluación a la vez; en el computador, todas, con la acumulativa desplegada al lado
+  const plano = l.flatMap(e => [e, ...(e.sub || [])]), cel = celular.matches, uno = cel ? plano.find(e => e.id === lib.e) || l.at(-1) : null, ab = cel ? (uno.k === 'a' ? uno : plano.find(e => e.id === uno.ac)) : l.find(e => e.id === lib.ac && e.k === 'a');
+  const ver = cel ? [uno, ...(uno.ac ? [ab] : [])] : l.flatMap(e => e === ab ? [e, ...e.sub] : [e]);
+  const caja = ab ? `<div class="box lba"><p><b>${h(ab.title)}</b> es una acumulativa ${ab.cerr ? '<b>cerrada</b>: su resultado cuenta como una nota.' : '<b>abierta</b>: todavía no cuenta para el promedio.'}</p><div class="row">${ab.cerr ? '<button data-a="lbAbre">Volver a abrir</button>' : `<button data-a="lbNewA">Agregar nota</button><button data-a="lbCierra">Cerrar y contar</button>`}<button class="lnk" data-a="lbEd" data-id="${ab.id}">Editar datos</button>${ab.cerr ? '' : lbOtras(b, ab)}</div></div>` : '';
+  const bloq = e => e.ac && plano.find(x => x.id === e.ac)?.cerr;
+  return `${arriba}${barra}${cel ? sel('lbE', plano.map(e => [e.id, `${e.ac ? '· ' : ''}${e.title}${e.k === 'a' ? ' (acumulativa)' : ''}`]), uno.id, 'Evaluación') : ''}${caja}
+  <p class="s lbp">${ver.some(e => e.k === 'n' && !bloq(e)) ? `Toca una casilla y escribe la nota: 55 es 5,5. Con Enter ${cel ? 'pasas a la siguiente' : 'bajas'}. ` : ''}Toca el nombre de una evaluación para ${ver.some(e => e.k === 'a') ? 'abrirla o ' : ''}editarla.</p>
+  ${tabla(ver.map(e => `<th class="n ev ${e.ac ? 'sub' : ''}"><button data-a="${e.k === 'a' ? 'lbVer' : 'lbEd'}" data-id="${h(e.id)}" ${e.k === 'a' ? `aria-expanded="${e === ab}"` : ''}>${h(e.title)}</button><small>${e.k === 'a' ? cel ? 'resultado' : e === ab ? 'ocultar notas' : `ver ${e.sub.length} ${e.sub.length === 1 ? 'nota' : 'notas'}` : fecha(e.date)}${e.k === 't' ? ' · Lápiz Mina' : ''}</small>${e.on || e.ac ? '' : '<small class="nq">no cuenta</small>'}</th>`).join('') + (cel && uno.ac ? '' : '<th class="n pr">Promedio</th>'), n => {
+    const f = b.fila(n); return ver.map(e => { const g = e.g[n], v = g?.v, t = v == null ? '' : nf(v), cl = `n ${e.ac ? 'sub' : ''} ${v < 4 ? 'low' : ''} ${e.k === 't' ? 'lm' : ''}`;
+      return e.k === 'a' ? `<td class="n ac" data-r="${e.id}">${pval(g)}</td>` : e.k === 't' ? `<td class="${cl}">${g?.p ? '<span class="s" title="Falta corregir una parte de la prueba">pend.</span>' : nt(v)}</td>` : bloq(e) ? `<td class="${cl}">${nt(v)}</td>` : `<td class="${cl} in"><input data-c="lbN" data-e="${e.id}" data-k="${c.id}" data-n="${n}" data-o="${t}" value="${t}" inputmode="decimal" autocomplete="off" maxlength="4" enterkeyhint="next" aria-label="${h(`${e.title}, ${c.students.find(s => s.n === n).name}`)}"></td>`; }).join('') + (cel && uno.ac ? '' : `<td class="n pr" data-r="pr">${pval(f.p[k - 1])}</td>`); })}`;
 }
+const lbOtras = (b, a) => { const l = b.ev.filter(e => e.k !== 'a' && !e.ac && e.date.slice(0, 4) === a.date.slice(0, 4) && (!nor(e.s) || !nor(a.s) || nor(e.s) === nor(a.s))); return l.length ? `<select data-c="lbTrae" aria-label="Incluir una nota que ya existe" style="width:auto;max-width:100%;margin:0">${opt('', 'Incluir una que ya existe…', '')}${l.map(e => opt(e.id, `${e.title} (${fecha(e.date)})`, '')).join('')}</select>` : ''; };
+const lbR = () => { const x = $('.lb')?.scrollLeft || 0; render(); const e = $('.lb'); if (e) e.scrollLeft = x; };
 
-/* ---------- ventanas ---------- */
-const acumDe = c => (cur.tab || '').startsWith('ac_') ? evals(c).find(e => e.id === cur.tab.slice(3)) : null;
-function lbForm(e, nuevo) { // datos de una evaluación: k = t (Lápiz Mina), n (a mano), a (acumulativa)
-  const c = C(cur.id), b = libro(c), ac = b.ev.filter(x => x.k === 'a' && (!x.cerr || x.id === e.ac)), va = e.ac ? 'ac:' + e.ac : e.on ? 'si' : 'no';
-  dlg.innerHTML = `<form id="lbF" data-id="${h(e.id)}" data-k="${e.k}" data-nuevo="${nuevo ? 1 : ''}"><h2 style="margin:0 0 12px">${nuevo ? e.k === 'a' ? 'Crear acumulativa' : 'Agregar calificación' : h(e.title)}</h2>${e.k === 'a' && nuevo ? '<p class="s">Reúne varias notas, las promedia y entra al semestre como una sola.</p>' : ''}
-  <div class="grid g2">${e.k === 't' ? '' : `<label>Nombre<input id="lb_t" required maxlength="60" value="${h(e.title)}" placeholder="${e.k === 'a' ? 'Controles de lectura' : 'Disertación'}"></label><label>${e.k === 'a' ? 'Fecha' : 'Fecha de evaluación'}<input id="lb_d" type="date" required value="${h(e.date)}" data-c="lbD"></label>`}
-  ${e.k === 'a' ? '' : `<label>Promedio<select id="lb_v" data-c="lbV">${opt('si', 'Cuenta para el promedio', va)}${opt('no', 'Se muestra, pero no cuenta', va)}${ac.map(x => opt('ac:' + x.id, `Dentro de «${x.title}» (acumulativa)`, va)).join('')}</select></label>`}
-  <label data-sem ${e.ac ? 'hidden' : ''}>Semestre<select id="lb_s">${[1, 2].map(k => opt(k, SEM[k], e.sem)).join('')}</select></label><label data-sem ${e.ac ? 'hidden' : ''}>Asignatura<input id="lb_a" maxlength="60" value="${h(e.s)}" list="lb_l"><datalist id="lb_l">${[...b.asig].filter(x => x[0]).map(x => `<option value="${h(x[1])}">`).join('')}</datalist></label></div>
-  <label style="margin-top:12px">Contenido (opcional)<textarea id="lb_c" rows="2" maxlength="400">${h(e.cont)}</textarea></label>
-  <div class="row" style="margin-top:14px"><button class="pri">${nuevo && e.k === 'n' ? 'Guardar y poner notas' : 'Guardar'}</button><button type="button" data-a="closeD">Cancelar</button>${e.k === 't' ? `<a class="btn" href="#p-${e.t.id}-resultados">Abrir la prueba</a>` : ''}</div></form>`; if (!dlg.open) dlg.showModal();
+/* ---------- agregar y editar ---------- */
+function lbForm(e, nuevo) { // k = t (Lápiz Mina), n (a mano), a (acumulativa)
+  const c = lbC(), b = libro(c), ac = b.ev.filter(x => x.k === 'a' && (!x.cerr || x.id === e.ac)), en = nuevo && e.ac && ac.find(x => x.id === e.ac), va = e.ac ? 'ac:' + e.ac : e.on ? 'si' : 'no';
+  const conA = e.k === 'a' ? '' : `<label>Promedio<select id="lb_v" data-c="lbV">${opt('si', 'Cuenta para el promedio', va)}${opt('no', 'Se muestra, pero no cuenta', va)}${ac.map(x => opt('ac:' + x.id, `Dentro de «${x.title}» (acumulativa)`, va)).join('')}</select></label>`;
+  const mas = `<div class="grid g2">${en ? `<input type="hidden" id="lb_v" value="${va}">` : conA}<label data-sem ${e.ac ? 'hidden' : ''}>Semestre<select id="lb_s">${[1, 2].map(k => opt(k, SEM[k], e.sem)).join('')}</select></label><label data-sem ${e.ac ? 'hidden' : ''}>Asignatura<input id="lb_a" maxlength="60" value="${h(e.s)}" list="lb_l"><datalist id="lb_l">${[...b.asig].filter(x => x[0]).map(x => `<option value="${h(x[1])}">`).join('')}</datalist></label></div><label style="margin-top:12px">Contenido<textarea id="lb_c" rows="2" maxlength="400" placeholder="Qué se evaluó">${h(e.cont)}</textarea></label>`;
+  dlg.innerHTML = `<form id="lbF" data-id="${h(e.id)}" data-k="${e.k}" data-nuevo="${nuevo ? 1 : ''}"><h2 style="margin:0 0 12px">${en ? `Agregar nota a «${h(en.title)}»` : nuevo ? `Agregar al ${SEM[e.sem]}` : h(e.title)}</h2>
+  ${nuevo && !en ? `<fieldset class="tipo"><legend class="s">¿Qué quieres agregar?</legend><label><input type="radio" name="lbk" value="n" data-c="lbK" checked><span><b>Una nota</b><small>Prueba, disertación, trabajo…</small></span></label><label><input type="radio" name="lbk" value="a" data-c="lbK"><span><b>Una acumulativa</b><small>Varias notas chicas que valen como una</small></span></label></fieldset>` : ''}
+  ${e.k === 't' ? '' : `<div class="grid g2"><label>Nombre<input id="lb_t" required maxlength="60" value="${h(e.title)}"></label><label>Fecha<input id="lb_d" type="date" required value="${h(e.date)}"></label></div>`}
+  ${nuevo ? `<details style="margin-top:12px"><summary>Más opciones</summary><div style="margin-top:10px">${mas}</div></details>` : `<div style="margin-top:12px">${mas}</div>`}
+  <div class="row" style="margin-top:16px"><button class="pri">${nuevo ? 'Agregar' : 'Guardar'}</button><button type="button" data-a="closeD">Cancelar</button>${e.k === 't' ? `<a class="btn" href="#p-${e.t.id}-resultados">Abrir la prueba</a>` : nuevo ? '' : `<button type="button" class="lnk" data-a="${e.k === 'a' ? 'lbDelA' : 'lbDel'}" data-id="${h(e.id)}">Eliminar</button>`}</div></form>`; if (!dlg.open) dlg.showModal(); if (nuevo) $('#lb_t').focus();
 }
-function lbNotas(c, e) {
-  const a = e.ac && get('n-' + e.ac), no = a?.cerr;
-  dlg.innerHTML = `<h2 style="margin:0 0 6px">${h(e.title)}</h2><p class="s">${h([fecha(e.date), a && `Dentro de «${a.title}»`, !a && SEM[e.sem], !a && !e.on && 'No cuenta para el promedio', e.cont].filter(Boolean).join(' · '))}</p>
-  <p>${no ? 'La acumulativa está cerrada. Vuelve a abrirla para cambiar estas notas.' : 'Escribe 55 para poner 5,5. Las notas se guardan solas; deja vacío lo pendiente. Con Enter pasas a la siguiente.'}</p>
-  <table><tbody>${c.students.map(s => `<tr><td class="n" style="width:44px">${s.n}</td><td>${h(s.name)}</td><td style="width:104px"><input data-c="lbN" data-e="${h(e.id)}" data-k="${c.id}" data-n="${s.n}" inputmode="decimal" autocomplete="off" maxlength="4" style="width:84px;margin:0;text-align:right" value="${e.g[s.n]?.v == null ? '' : nf(e.g[s.n].v)}" data-o="${e.g[s.n]?.v == null ? '' : nf(e.g[s.n].v)}" ${no ? 'disabled' : ''} aria-label="Nota de ${h(s.name)}"></td></tr>`).join('')}</tbody></table>
-  <div class="row pie"><button class="pri" data-a="closeD">Listo</button>${no ? '' : `<button data-a="lbEd" data-id="${h(e.id)}">Editar datos</button><button class="lnk" data-a="lbDel" data-id="${h(e.id)}">Eliminar</button>`}</div>`; if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0; dlg.querySelector('input:enabled')?.focus();
-}
-const lbBusca = id => evals(C(cur.id)).find(e => e.id === id), lbCambia = (id, x) => put('n-' + id, { ...get('n-' + id), ...x });
-const lbMete = (e, x) => e.k === 't' ? put('n-' + e.id, { cont: e.cont, s: e.s, sem: e.sem, on: e.on, ac: e.ac, ...get('n-' + e.id), id: e.id, t: e.t.id, c: cur.id, ...x }) : lbCambia(e.id, x);
+const lbCambia = (id, x) => put('n-' + id, { ...get('n-' + id), ...x });
+const lbMete = (e, x) => e.k === 't' ? put('n-' + e.id, { cont: e.cont, s: e.s, sem: e.sem, on: e.on, ac: e.ac, ...get('n-' + e.id), id: e.id, t: e.t.id, c: lbC().id, ...x }) : lbCambia(e.id, x);
 const lbQuita = (id, cid) => { if (get(`r-${id}-${cid}`)) del(`r-${id}-${cid}`); del('n-' + id); };
+// recalcula solo la fila escrita, para no mover la casilla en que se está escribiendo
+function lbFila(n) { const c = lbC(), tr = main.querySelector(`.lb tr[data-n="${n}"]`); if (cur.v !== 'libro' || !tr) return; const b = libro(c); tr.querySelectorAll('[data-r]').forEach(x => x.innerHTML = pval(x.dataset.r === 'pr' ? b.fila(n).p[lib.sem - 1] : b.ev.find(e => e.id === x.dataset.r)?.g[n])); }
+// lo que quedó a medio escribir se guarda antes de cambiar de pantalla
+const lbGuarda = () => { const e = document.activeElement; if (e?.dataset?.c === 'lbN' && e.value !== e.dataset.o && !Number.isNaN(leeNota(e.value))) chg.lbN(e); };
+addEventListener('pagehide', lbGuarda); document.addEventListener('visibilitychange', () => document.hidden && lbGuarda());
+const lbNueva = (ac = '') => { const c = lbC(), b = libro(c), a = ac && b.ev.find(e => e.id === ac); lbForm({ id: uid(), k: 'n', title: '', date: today(), sem: a?.sem || (lib.sem < 3 ? lib.sem : semDe(today())), s: a?.s || (b.s ? b.nom : ''), on: true, ac, cont: '' }, 1); };
+const lbAb = () => { const c = lbC(), l = evals(c), u = l.find(e => e.id === lib.e); return celular.matches ? u?.k === 'a' ? u : l.find(e => e.id === u?.ac) || libro(c).S[lib.sem - 1].at(-1) : l.find(e => e.id === lib.ac); };
 Object.assign(act, {
-  lbEv(b) { const e = lbBusca(b.dataset.id); if (!e) return; if (e.k !== 't') return lbNotas(C(cur.id), e); if (e.ac && get('n-' + e.ac)?.cerr) return toast('La acumulativa está cerrada. Vuelve a abrirla para cambiar esta evaluación.'); lbForm(e); },
-  lbEd(b) { lbForm(lbBusca(b.dataset.id)); },
-  lbNew() { const c = C(cur.id), a = acumDe(c), b = libro(c); lbForm({ id: uid(), k: 'n', title: '', date: today(), sem: a?.sem || semDe(today()), s: a?.s || b.nom.replace('Sin asignatura', ''), on: true, ac: a?.id || '', cont: '' }, 1); },
-  lbAc() { lbForm({ id: uid(), k: 'a', title: '', date: today(), sem: semDe(today()), s: libro(C(cur.id)).nom.replace('Sin asignatura', ''), cont: '' }, 1); },
-  lbEdA() { lbForm(acumDe(C(cur.id))); },
-  async lbDel(b) { const e = lbBusca(b.dataset.id); if (!await ask(`Se eliminará «${e.title}» con sus notas. No se puede deshacer.`, 'Eliminar')) return; lbQuita(e.id, cur.id); dlg.innerHTML = ''; dlg.close(); render(); },
-  async lbDelA() {
-    const a = acumDe(C(cur.id)), n = a.sub.length; if (!await ask(`Se eliminará la acumulativa «${a.title}».${n ? ` ${n === 1 ? 'Su evaluación no se borra: queda' : `Sus ${n} evaluaciones no se borran: quedan`} en el libro, sin contar para el promedio.` : ''}`, 'Eliminar')) return;
-    a.sub.forEach(e => lbMete(e, { ac: '', on: false, sem: a.sem })); del('n-' + a.id); location.hash = 'c-' + cur.id;
+  lbSem(b) { lib.sem = +b.dataset.v; lib.e = ''; render(); },
+  lbVer(b) { if (celular.matches) return lbForm(lbBusca(b.dataset.id)); lib.ac = lib.ac === b.dataset.id ? '' : b.dataset.id; lbR(); main.querySelector(`.lb [data-id="${b.dataset.id}"]`)?.focus(); },
+  lbEd(b) { const e = lbBusca(b.dataset.id); if (!e) return; if (e.ac && get('n-' + e.ac)?.cerr) return toast('La acumulativa está cerrada. Vuelve a abrirla para cambiar esta nota.'); lbForm(e); },
+  lbNew() { lbNueva(); }, lbNewA() { lbNueva(lbAb().id); },
+  async lbDel(b) { const e = lbBusca(b.dataset.id); if (!await ask(`Se eliminará «${e.title}» con sus notas. No se puede deshacer.`, 'Eliminar')) return; lbQuita(e.id, lbC().id); dlg.close(); lib.e = e.ac; lbR(); },
+  async lbDelA(b) {
+    const a = lbBusca(b.dataset.id), n = a.sub.length; if (!await ask(`Se eliminará la acumulativa «${a.title}».${n ? ` ${n === 1 ? 'Su nota no se borra: queda' : `Sus ${n} notas no se borran: quedan`} en el libro, sin contar para el promedio.` : ''}`, 'Eliminar')) return;
+    a.sub.forEach(e => lbMete(e, { ac: '', on: false, sem: a.sem })); del('n-' + a.id); dlg.close(); lib.ac = lib.e = ''; lbR();
   },
   async lbCierra() {
-    const a = acumDe(C(cur.id)), f = C(cur.id).students.filter(s => a.g[s.n].falta).length; if (!a.sub.length) return toast('Agrega al menos una calificación antes de cerrarla.');
+    const a = lbAb(), f = lbC().students.filter(s => a.g[s.n].falta).length; if (!a.sub.length) return toast('Agrega al menos una nota antes de cerrarla.');
     if (f && !await ask(`${f === 1 ? 'A 1 estudiante le falta' : `A ${f} estudiantes les falta`} alguna nota. Se promediarán las que tienen. Si corresponde un 1,0, escríbelo antes de cerrar.`, 'Cerrar de todos modos')) return;
-    lbCambia(a.id, { cerr: true }); render(); toast('Acumulativa cerrada. Ya cuenta para el promedio.');
+    lbCambia(a.id, { cerr: true }); lbR(); toast('Listo: la acumulativa ya cuenta para el promedio.');
   },
-  lbAbre() { lbCambia(cur.tab.slice(3), { cerr: false }); render(); toast('Acumulativa abierta. No cuenta hasta que la cierres.'); },
-  lbXls() { lbExcel(C(cur.id)); }
+  lbAbre() { lbCambia(lbAb().id, { cerr: false }); lbR(); toast('Acumulativa abierta. No cuenta hasta que la cierres.'); },
+  lbXls() { lbExcel(lbC()); }
 });
 Object.assign(chg, {
-  lbS(e) { lib.s = e.value; render(); }, lbY(e) { lib.y = e.value; render(); },
-  lbD(e) { if (e.value) $('#lb_s').value = semDe(e.value); },
+  lbCu(e) { lib.s = lib.y = lib.ac = lib.e = ''; lib.sem = 0; location.hash = 'libro-' + e.value; }, lbS(e) { lib.s = e.value; lib.ac = lib.e = ''; render(); }, lbY(e) { lib.y = e.value; lib.ac = lib.e = ''; render(); }, lbE(e) { lib.e = e.value; render(); },
+  lbK(e) { $('#lbF').dataset.k = e.value; const p = $('#lb_v').closest('label'); p.hidden = e.value === 'a'; if (e.value === 'a') { $('#lb_v').value = 'si'; chg.lbV($('#lb_v')); } },
   lbV(e) { dlg.querySelectorAll('[data-sem]').forEach(x => x.hidden = e.value.startsWith('ac:')); },
-  lbTrae(e) { if (!e.value) return; lbMete(lbBusca(e.value), { ac: cur.tab.slice(3) }); render(); },
+  lbTrae(e) { if (!e.value) return; const a = lbAb(); lbMete(lbBusca(e.value), { ac: a.id }); lib.e = a.id; e.blur(); lbR(); },
   lbN(e) {
-    const { e: id, k, n } = e.dataset, v = leeNota(e.value), old = get(`r-${id}-${k}`)?.res[n]?.v ?? null; e.setAttribute('aria-invalid', Number.isNaN(v)); if (Number.isNaN(v)) return toast('Escribe una nota de 1,0 a 7,0.');
-    e.value = e.dataset.o = v == null ? '' : nf(v); if (v !== old && get('n-' + id)) change([[`r-${id}-${k}|${n}`, v == null ? null : { n: +n, v }]]);
+    const { e: id, k, n, o } = e.dataset, v = leeNota(e.value), mal = Number.isNaN(v); e.setAttribute('aria-invalid', mal); if (mal) return toast('Escribe una nota de 1,0 a 7,0.');
+    e.value = v == null ? '' : nf(v); if (e.value === o) return; e.dataset.o = e.value; e.parentElement.classList.toggle('low', v != null && v < 4); // solo se guarda lo escrito aquí: lo demás pudo cambiar en otro equipo
+    if (get('n-' + id)) { change([[`r-${id}-${k}|${n}`, v == null ? null : { n: +n, v }]]); lbFila(+n); }
   }
 });
 document.addEventListener('submit', e => {
   const f = e.target; if (f.id !== 'lbF') return; const { id, k, nuevo } = f.dataset, v = x => $('#lb_' + x)?.value.trim(), x = { cont: v('c'), sem: +v('s'), s: v('a') };
   if (k !== 't') { x.title = v('t') || 'Sin nombre'; x.date = v('d') || today(); lib.y = x.date.slice(0, 4); }
-  if (k !== 'a') { const p = v('v'); x.ac = p.startsWith('ac:') ? p.slice(3) : ''; x.on = x.ac ? true : p === 'si'; const a = x.ac && get('n-' + x.ac); if (a) { x.sem = a.sem; x.s = a.s; } }
-  if (nuevo) put('n-' + id, { id, c: cur.id, at: Date.now(), ...(k === 'a' ? { k, cerr: false } : {}), ...x }); else lbMete(lbBusca(id), x);
-  if (!x.ac) lib.s = nor(x.s); if (nuevo && k === 'n') return lbNotas(C(cur.id), lbBusca(id));
-  dlg.close(); if (nuevo) location.hash = `c-${cur.id}-ac_${id}`; else render();
+  if (k !== 'a') { const p = v('v'); x.ac = p.startsWith('ac:') ? p.slice(3) : ''; x.on = x.ac ? true : p === 'si'; const a = x.ac && get('n-' + x.ac); if (a) { x.sem = a.sem; x.s = a.s; lib.y = a.date.slice(0, 4); } }
+  if (nuevo) put('n-' + id, { id, c: lbC().id, at: Date.now(), ...(k === 'a' ? { k, cerr: false } : {}), ...x }); else lbMete(lbBusca(id), x);
+  lib.s = nor(x.s); lib.sem = x.sem; lib.e = id; if (k === 'a' || x.ac) lib.ac = x.ac || id; dlg.close(); lbR();
+  const i = nuevo && main.querySelector(`[data-c=lbN][data-e="${id}"]`); if (i) { i.scrollIntoView({ block: 'nearest', inline: 'center' }); i.focus({ preventScroll: true }); }
 });
-document.addEventListener('keydown', e => { if (e.key !== 'Enter' || e.target.dataset?.c !== 'lbN') return; e.preventDefault(); const l = [...dlg.querySelectorAll('[data-c=lbN]')], x = l[l.indexOf(e.target) + 1]; if (x) { x.focus(); x.select(); } else e.target.blur(); });
-dlg.addEventListener('close', () => { const l = dlg.querySelectorAll('[data-c=lbN]:enabled'); if (dlg.open || !l.length) return; l.forEach(e => { if (e.value !== e.dataset.o && !Number.isNaN(leeNota(e.value))) chg.lbN(e); }); /* solo lo escrito aquí: lo demás pudo cambiar en otro equipo */ dlg.innerHTML = ''; if (cur.v === 'c') render(); });
+document.addEventListener('keydown', e => {
+  const t = e.target; if (t.dataset?.c !== 'lbN') return; if (e.key === 'Escape') { t.value = t.dataset.o; t.setAttribute('aria-invalid', false); return; }
+  const d = e.key === 'Enter' ? e.shiftKey ? -1 : 1 : { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (!d) return; e.preventDefault(); if (t.value !== t.dataset.o) chg.lbN(t); if (t.getAttribute('aria-invalid') === 'true') return;
+  const l = [...main.querySelectorAll(`[data-c=lbN][data-e="${t.dataset.e}"]`)], x = l[l.indexOf(t) + d]; if (x) x.focus(); else if (e.key === 'Enter') t.blur();
+});
+document.addEventListener('focusin', e => { if (e.target.dataset?.c === 'lbN') e.target.select(); });
 
 function lbExcel(c) {
   if (!window.XLSX) return toast('El módulo de Excel aún se está cargando. Inténtalo en unos segundos.');
@@ -1081,7 +1095,7 @@ Object.assign(act, {
   qrScan,
   async wipe() {
     if (!await ask(`Se borrarán cursos, pruebas y notas de este equipo.${link ? ' En tus otros equipos se mantienen.' : ' Descarga un respaldo antes si los necesitas.'}`, 'Borrar todo')) return;
-    Link.stop(); link = ''; await tx('items', 'readwrite', s => s.clear()); await tx('conf', 'readwrite', s => s.clear()); docs = {}; meta = {}; scans = []; clockMax = 0; location.hash = 'pruebas'; render(); toast('Datos borrados de este equipo');
+    Link.stop(); link = ''; await tx('items', 'readwrite', s => s.clear()); await tx('conf', 'readwrite', s => s.clear()); docs = {}; meta = {}; scans = []; clockMax = 0; ultimo.v = ''; location.hash = 'pruebas'; render(); toast('Datos borrados de este equipo');
   }
 });
 document.addEventListener('submit', e => { if (e.target.id === 'codeF') join(cleanCode($('#code').value)); });

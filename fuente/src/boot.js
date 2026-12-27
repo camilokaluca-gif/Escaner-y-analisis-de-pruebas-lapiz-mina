@@ -5,7 +5,7 @@ Object.assign(act, {
   qrScan,
   async wipe() {
     if (!await ask(`Se borrarán cursos, pruebas y notas de este equipo.${link ? ' En tus otros equipos se mantienen.' : ' Descarga un respaldo antes si los necesitas.'}`, 'Borrar todo')) return;
-    Link.stop(); link = ''; await tx('items', 'readwrite', s => s.clear()); await tx('conf', 'readwrite', s => s.clear()); docs = {}; meta = {}; scans = []; clockMax = 0; location.hash = 'pruebas'; render(); toast('Datos borrados de este equipo');
+    Link.stop(); link = ''; await tx('items', 'readwrite', s => s.clear()); await tx('conf', 'readwrite', s => s.clear()); docs = {}; meta = {}; scans = []; clockMax = 0; ultimo.v = ''; location.hash = 'pruebas'; render(); toast('Datos borrados de este equipo');
   }
 });
 document.addEventListener('submit', e => { if (e.target.id === 'codeF') join(cleanCode($('#code').value)); });

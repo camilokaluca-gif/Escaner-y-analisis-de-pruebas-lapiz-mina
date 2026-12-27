@@ -144,7 +144,7 @@ let cur = {}, selCourse = '', selForm = 0;
 const cidOf = t => t.courses.includes(selCourse) && C(selCourse) ? selCourse : t.courses.find(i => C(i)) || '';
 function route() { const p = (location.hash.slice(1) || 'pruebas').split('-'); return { v: p[0], id: p[1], tab: p[2] }; }
 function render() {
-  const r = route(); if (stream && !(r.v === 'p' && r.tab === 'escanear')) stopCam();
+  lbGuarda(); const r = route(); if (stream && !(r.v === 'p' && r.tab === 'escanear')) stopCam();
   cur = r; const fr = $('#elab'), enEd = r.v === 'p' && r.tab === 'elaborar' && T(r.id)?.ev;
   if (fr) { if (enEd && fr.dataset.id === r.id && get('e-' + r.id)) { $('#edT').textContent = T(r.id).title; fr.contentWindow.abrir?.(); return sync(); } try { fr.contentWindow.flush?.(); } catch {} }
   document.body.classList.toggle('ed', !!enEd);
@@ -152,7 +152,8 @@ function render() {
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.n === nav));
   let html;
   if (r.v === 'p' && T(r.id)) html = vTest(T(r.id), r.tab || (T(r.id).ev && !hayPauta(T(r.id)) ? 'elaborar' : 'escanear'));
-  else if (r.v === 'c' && C(r.id)) html = vCourse(C(r.id), r.tab);
+  else if (r.v === 'c' && C(r.id)) html = vCourse(C(r.id));
+  else if (r.v === 'libro') html = vLibro();
   else if (r.v === 'cursos') html = vCourses();
   else if (r.v === 'datos') html = vData();
   else if (r.v === 'ensayos') html = vEns(r.id);
