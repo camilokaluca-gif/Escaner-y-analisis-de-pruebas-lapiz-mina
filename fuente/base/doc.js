@@ -102,7 +102,7 @@ function avisos(ev) {
 const vac = (s, t) => plain(s) ? br(s) : `<span class="vac">${t}</span>`;
 let verImg = x => x; // la app guarda cada imagen una sola vez y aquí se busca por su clave
 const src = x => esc(/^data:/.test(x || '') ? x : verImg(x) || '');
-const foto = p => p.img ? `<img class="im" src="${src(p.img)}" style="width:${{ S: 30, M: 55, L: 92 }[p.iw] || 55}%" alt="">` : '';
+const foto = (p, l) => p.img ? `<img class="im${l ? ' f' + l : ''}" src="${src(p.img)}" style="width:${(l ? { S: 25, M: 38, L: 50 } : { S: 30, M: 55, L: 92 })[p.iw] || (l ? 38 : 55)}%" alt="">` : ''; // l: a la izquierda (i) o derecha (d) del texto
 function piezas(ev) {
   const o = [], add = (html, keep, x) => o.push({ html, keep, ...x });
   const l2 = [ev.cole, ev.subject, ev.prof && 'Docente: ' + ev.prof].filter(Boolean).map(esc).join(' · ');
@@ -168,15 +168,15 @@ function paginar(ev, us, host) {
   const cabe = e => e.getBoundingClientRect().bottom <= lim; host.replaceChildren(); nueva();
   for (let i = 0; i < us.length; i++) {
     const g = [us[i]]; while (us[i].keep && us[i + 1]) g.push(us[++i]);
-    const f = g.at(-1), els = g.filter(x => !x.txt).map(x => nodo(x.html)), antes = B.childElementCount;
+    const f = g.at(-1), els = g.filter(x => !x.txt).map(x => { const n = nodo(x.html); if (x.i != null) n.dataset.i = x.i; return n; }), antes = B.childElementCount;
     B.append(...els); let ok = !els.length || cabe(els.at(-1));
     if (ok && f.txt) { const fr = texto(f, true); if (fr) continue; ok = false; }
     if (!ok) { if (antes) { nueva(); B.append(...els); } if (f.txt) texto(f, false); }
   }
   function texto(u, prueba) {
-    const t = u.txt, frs = [], cols = ev.easy || t.verse ? 1 : t.cols;
+    const t = u.txt, frs = [], cols = ev.easy || t.verse ? 1 : t.cols, lt = ev.gu && !ev.easy && cols == 1 && !t.num && t.img ? t.lad : '';
     const ps = trozos(t.body, t.verse ? /\n\s*\n/ : /\n/).map(x => nodo(`<p class="${t.verse ? 'st' : ''}">${br(x).replace(/—(?=[\p{L}¿¡])[^\s—<]+/gu, '<span class="nw">$&</span>')}</p>`));
-    const marco = pri => { const m = nodo(`<div class="tx c${cols}${ev.gu && !t.num ? ' sn' : ''}" data-go="${u.go}">${pri && t.title.trim() ? `<h3>${esc(t.title)}</h3>` : ''}${pri && t.src?.trim() ? `<div class="sr">${esc(t.src)}</div>` : ''}${pri ? foto(t) : ''}<div class="cs"></div></div>`); B.append(m); frs.push(m); return m; };
+    const marco = pri => { const m = nodo(`<div class="tx c${cols}${ev.gu && !t.num ? ' sn' : ''}${pri && lt ? ' fl' : ''}" data-go="${u.go}"${u.i != null ? ` data-i="${u.i}"` : ''}>${pri && t.title.trim() ? `<h3>${esc(t.title)}</h3>` : ''}${pri && t.src?.trim() ? `<div class="sr">${esc(t.src)}</div>` : ''}${pri ? foto(t, lt) : ''}<div class="cs"></div></div>`); B.append(m); frs.push(m); return m; };
     let m = marco(true), c = m.querySelector('.cs');
     if (!ps.length && !t.img) c.append(nodo('<p class="vac">Pega o escribe el texto de lectura</p>'));
     if (prueba && !cabe(m)) { m.remove(); return null; }

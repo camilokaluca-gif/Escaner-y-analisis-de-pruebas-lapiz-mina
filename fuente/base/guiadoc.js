@@ -44,7 +44,12 @@ const MOLDE = {
     nuevo.pieza('rec', { bt: 'Recuerda' }), nuevo.pieza('tab', { title: 'Clasifica' }), nuevo.pieza('vf'), nuevo.pieza('com'), nuevo.pieza('par'), nuevo.pieza('pre', { title: 'Corrige', rows: [{ ...nuevo.pre(), esp: 2 }] })]],
   blanco: ['', () => []]
 };
+/* Dos piezas lado a lado: comparten «jt» y van seguidas; la izquierda guarda en «an» su ancho (%). */
+const largo = it => (it.rows || []).reduce((a, r) => a + (+r.esp || 0) + 1, 0);
+const puedeL = it => /^(exp|rec|tab|img|esp|com)$/.test(it.type) || it.type === 'pre' && largo(it) <= 14; // con más líneas no queda espacio para escribir
+const unidades = ev => { const o = [], l = ev.items; for (let i = 0; i < l.length; i++) o.push(l[i].jt && l[i + 1]?.jt === l[i].jt ? [i, ++i] : [i]); return o; };
 function prepG(ev) {
+  for (const u of unidades(ev)) { const [a, b] = u.map(i => ev.items[i]); if (b) { a.an = [33, 50, 67].includes(+a.an) ? +a.an : 50; delete b.an; } else { delete a.jt; delete a.an; } }
   for (const it of ev.items) {
     it.id ??= uid(); it.parts ??= []; for (const x of [...it.parts, ...(it.rows || []), ...(it.ext || []), ...(it.tb?.rows || [])]) if (x.k === 'txt') x.tid ??= uid(); else x.id ??= uid();
     if (it.type === 'par' || it.type === 'sec') ordenar(it);
@@ -61,11 +66,11 @@ const hue = (s, pau) => br(s).replace(HUE, (_, x) => pau ? `<b>${x}</b>` : `<spa
 const sola = s => tieneH(s) && /^\s*\[[^\[\]\n]+\]\s*$/.test(plain(s)); // casilla completa para el estudiante
 const vacia = s => !plain(s) || sola(s);
 /* Ancho de columnas según lo que llevan escrito; las que se completan reciben buen espacio. Devuelve porcentajes. */
-function anchos(tb) {
+function anchos(tb, f_ = 1) { // f_: parte del ancho de la hoja que ocupa la tabla
   const n = tb.h.length, tot = tb.num ? 95 : 100, w = [], mn = [];
   for (let j = 0; j < n; j++) {
     const l = [tb.h[j], ...tb.rows.map(r => r.c[j])].map(s => plain(s).replace(/[\[\]]/g, '')), hue_ = tb.rows.length && tb.rows.every(r => vacia(r.c[j]));
-    w.push(Math.max(hue_ ? 15 : 0, Math.min(100, Math.max(6, ...l.map(x => x.length))) ** .75)); mn.push(Math.min(tot / n, (Math.max(0, ...l.flatMap(x => x.split(/\s+/)).map(x => x.length)) * 6.8 + 18) / 5.5));
+    w.push(Math.max(hue_ ? 15 : 0, Math.min(100, Math.max(6, ...l.map(x => x.length))) ** .75)); mn.push(Math.min(tot / n, (Math.max(0, ...l.flatMap(x => x.split(/\s+/)).map(x => x.length)) * 6.8 + 18) / 5.5 / f_));
   }
   let p = w.map(x => x / w.reduce((a, b) => a + b) * tot); const f = p.map((x, j) => x < mn[j]), fijo = f.reduce((a, x, j) => a + (x ? mn[j] : 0), 0), resto = p.reduce((a, x, j) => a + (f[j] ? 0 : x), 0);
   p = p.map((x, j) => f[j] ? mn[j] : resto ? x * (tot - fijo) / resto : x); const t = p.reduce((a, b) => a + b); return p.map(x => x * tot / t);
@@ -75,17 +80,20 @@ const VI = /^((?:<[biu]>)*)\s*[-–•·]\s+/;
 function bloques(s) { const o = []; for (const x of trozos(s, /\n/)) { const m = x.match(VI), t = m ? x.replace(VI, '$1') : x; m && o.at(-1)?.li ? o.at(-1).li.push(t) : o.push(m ? { li: [t] } : { p: t }); } return o; }
 const blq = (b, pau) => b.li ? `<ul>${b.li.map(x => `<li>${hue(x, pau)}</li>`).join('')}</ul>` : `<p class="pa">${hue(b.p, pau)}</p>`;
 const lineas = n => `<div class="rn">${'<i></i>'.repeat(Math.max(0, Math.min(30, Math.round(+n || 0))))}</div>`;
-function filasTb(tb, P, pau) {
-  const cg = `<colgroup>${tb.num ? '<col style="width:5%">' : ''}${anchos(tb).map(p => `<col style="width:${p.toFixed(2)}%">`).join('')}</colgroup>`, o = [], T = x => `<table class="tb">${cg}${x}</table>`;
+function filasTb(tb, P, pau, f) {
+  const cg = `<colgroup>${tb.num ? '<col style="width:5%">' : ''}${anchos(tb, f).map(p => `<col style="width:${p.toFixed(2)}%">`).join('')}</colgroup>`, o = [], T = x => `<table class="tb">${cg}${x}</table>`;
   if (tb.h.some(plain)) o.push([T(`<tr>${tb.num ? '<th></th>' : ''}${tb.h.map((x, j) => `<th data-go="${P}.h.${j}">${br(x)}</th>`).join('')}</tr>`), 1]);
   tb.rows.forEach((r, i) => o.push([T(`<tr>${tb.num ? `<td class="k">${i + 1}</td>` : ''}${r.c.map((x, j) => { const v = vacia(x); return `<td data-go="${P}.rows.${i}.c.${j}"${v && !pau ? ` style="height:${APT[tb.alto] || 22}pt"` : ''}>${v && !pau ? '' : hue(x, pau)}</td>`; }).join('')}</tr>`), 0]));
   return o;
 }
+/* Con la imagen al costado, el texto que cabe junto a ella va en un solo bloque; el resto sigue a todo el ancho. */
+const junto = (l, max = 1400, ren = 80) => { let n = 0, k = 0; while (k < l.length && n < max) n += (Math.floor(plain(l[k++]).length / ren) + 1) * ren; return k; };
+const txB = b => b.li ? b.li.join(' ') : b.p;
 const cuantasG = it => it.type === 'alt' ? it.parts.length : it.rows?.length || 0;
 /* Qué se responde en cada pieza, para saber si va en la pauta */
 const conPauta = it => ({ alt: () => it.parts.some(p => p.ok != null), pre: () => it.rows.some(r => plain(r.crit)), com: () => tieneH(it.body), exp: () => tieneH(it.body), rec: () => tieneH(it.body) || it.tb?.rows.some(r => r.c.some(tieneH)), tab: () => it.tb.rows.some(r => r.c.some(tieneH)) })[it.type]?.() ?? /^(vf|par|sec)$/.test(it.type);
 function piezasG(ev, pau) {
-  const o = [], add = (html, keep, x) => o.push({ html, keep, ...x }), rom = romG(ev);
+  const o = []; let dst = o, ii; const add = (html, keep, x) => dst.push({ html, keep, i: ii, ...x }), rom = romG(ev), lad = it => !pau && !ev.easy && it.img ? it.lad : '';
   if (pau) add(`<div class="top"><div><div>Pauta de la guía · uso docente</div><h1>${vac(ev.title, 'Nombre de la guía')}</h1></div></div>`);
   else {
     const l2 = [ev.cole, ev.subject, ev.nivel, ev.prof && 'Docente: ' + ev.prof].filter(Boolean).map(esc).join(' · ');
@@ -94,17 +102,17 @@ function piezasG(ev, pau) {
     if (plain(ev.obj)) add(`<div class="bx" data-go="obj"><h3>Objetivo</h3>${br(ev.obj)}</div>`);
   }
   let hay = 0;
-  ev.items.forEach((it, i) => {
-    if (pau && !conPauta(it)) return; hay++;
+  const una = (it, i, an = 1) => {
+    if (pau && !conPauta(it)) return; hay++; ii = i;
     const P = `items.${i}`, t = it.type, n = cuantasG(it);
     const cab = plain(it.title) || (pau ? plain(it.bt) || PZ[t].name : ''); if (cab) add(`<div class="it" data-go="${P}.title"><span>${rom[i]}${plain(it.title) ? esc(it.title) : cab}</span></div>`, 1);
     if (!pau && plain(it.ins)) add(`<div class="in" data-go="${P}.ins">${br(it.ins)}</div>`, 1);
-    if (t === 'exp') { const b = bloques(it.body); if (!pau && it.img) add(foto(it), 0); if (b.length) b.forEach(x => add(`<div class="ex" data-go="${P}.body">${blq(x, pau)}</div>`)); else if (!it.img) add(`<div class="ex" data-go="${P}.body"><p class="vac">Escribe la explicación</p></div>`); }
+    if (t === 'exp') { const b = bloques(it.body), l = lad(it), k = l && b.length ? junto(b.map(txB)) : 0; if (k) add(`<div class="ex fl" data-go="${P}.body">${foto(it, l)}${b.splice(0, k).map(x => blq(x, pau)).join('')}</div>`); else if (!pau && it.img) add(foto(it), 0); if (b.length) b.forEach(x => add(`<div class="ex" data-go="${P}.body">${blq(x, pau)}</div>`)); else if (!it.img) add(`<div class="ex" data-go="${P}.body"><p class="vac">Escribe la explicación</p></div>`); }
     if (t === 'rec') {
-      const b = bloques(it.body), tb = it.tb ? filasTb(it.tb, P + '.tb', pau).map(x => x[0]).join('') : '';
-      add(`<div class="rec ${it.est}" data-go="${P}.body">${plain(it.bt) ? `<h3>${esc(it.bt)}</h3>` : ''}${pau ? '' : foto(it)}${b.length ? b.map(x => blq(x, pau)).join('') : tb || it.img ? '' : '<p class="vac">Escribe el contenido del recuadro</p>'}${tb}</div>`);
+      const b = bloques(it.body), tb = it.tb ? filasTb(it.tb, P + '.tb', pau, an).map(x => x[0]).join('') : '';
+      add(`<div class="rec ${it.est}${lad(it) ? ' fl' : ''}" data-go="${P}.body">${plain(it.bt) ? `<h3>${esc(it.bt)}</h3>` : ''}${pau ? '' : foto(it, lad(it))}${b.length ? b.map(x => blq(x, pau)).join('') : tb || it.img ? '' : '<p class="vac">Escribe el contenido del recuadro</p>'}${tb}</div>`);
     }
-    if (t === 'tab') { filasTb(it.tb, P + '.tb', pau).forEach(x => add(x[0], x[1])); add('<div class="sep"></div>'); }
+    if (t === 'tab') { filasTb(it.tb, P + '.tb', pau, an).forEach(x => add(x[0], x[1])); add('<div class="sep"></div>'); }
     if (t === 'img') add(it.img ? `<div data-go="${P}">${foto(it)}${plain(it.pie) ? `<p class="pie">${br(it.pie)}</p>` : ''}</div>` : `<div data-go="${P}"><p class="vac">Agrega una imagen</p></div>`);
     if (t === 'txt') it.parts.forEach((p, j) => add('', 0, { txt: p, go: `${P}.parts.${j}.body` }));
     if (t === 'esp') add(it.modo === 'cua' ? `<div class="cua" data-go="${P}.n" style="height:${Math.min(30, Math.max(1, +it.n || 1)) * 20}pt"></div>` : `<div data-go="${P}.n">${lineas(it.n)}</div>`);
@@ -139,7 +147,13 @@ function piezasG(ev, pau) {
       add(`<div><table class="tb"><colgroup><col style="width:27pt"><col></colgroup>${it.ord.map((id, k) => { const j = it.rows.findIndex(r => r.id === id); return `<tr data-go="${P}.rows.${j}.t"><td class="k">${k + 1}</td><td>${vac(it.rows[j].t, 'Escribe el hecho')}</td></tr>`; }).join('')}</table><div class="tl"><div class="g" style="grid-template-columns:repeat(${n},1fr)">${it.rows.map((_, k) => `<div><i></i><small>${LUG[k]}</small></div>`).join('')}</div></div></div>`);
     }
     if (t === 'aut') { const cg = `<colgroup><col>${it.lv.map(() => '<col style="width:15%">').join('')}</colgroup>`; add(`<table class="tb ca">${cg}<tr><th></th>${it.lv.map((x, k) => `<th data-go="${P}.lv.${k}">${vac(x, '…')}</th>`).join('')}</tr></table>`, 1); it.rows.forEach((r, j) => add(`<table class="tb" data-go="${P}.rows.${j}.q">${cg}<tr><td>${vac(r.q, 'Escribe lo que debe revisar')}</td>${it.lv.map(() => '<td></td>').join('')}</tr></table>`, j < n - 1)); add('<div class="sep"></div>'); }
-  });
+  };
+  for (const u of unidades(ev)) {
+    if (u.length < 2 || pau || ev.easy) { u.forEach(i => una(ev.items[i], i)); continue; } // en la pauta y en lectura fácil van una bajo la otra
+    const a = ev.items[u[0]].an || 50, c = u.map((i, k) => { dst = []; una(ev.items[i], i, (k ? 100 - a : a) / 100); return `<div data-i="${i}">${dst.map(x => x.html).join('')}</div>`; });
+    dst = o; ii = u[0]; add(`<div class="lado" style="grid-template-columns:minmax(0,${a}fr) minmax(0,${100 - a}fr)">${c.join('')}</div>`);
+  }
+  ii = undefined;
   if (pau && !hay) add('<p>Aquí aparecerán las respuestas a medida que las escribas: claves, verdadero o falso, respuestas esperadas y lo que pongas entre [corchetes].</p>');
   return o;
 }
@@ -178,27 +192,37 @@ async function wordGuia(ev, pau) {
   const hw = s => pau ? String(s ?? '').replace(HUE, '<b>$1</b>') : String(s ?? '').replace(HUE, (_, x) => '_'.repeat(Math.min(24, Math.max(10, plain(x).length + 5))));
   const bl = (s, x = {}) => bloques(s).map(b => b.li ? b.li.map(y => P(R(hw(y)), { bul: 1, h: 260, ...x })).join('') : P(R(hw(b.p)), { af: 80, ...x })).join('');
   const lins = (n, w = W, h = 0) => Array.from({ length: Math.max(0, Math.min(30, Math.round(+n || 0))) }, () => P((h ? '<w:r><w:tab/></w:r>' : '') + '<w:r><w:tab/></w:r>', { tab: w, lead: 1, af: 0, be: 110, ...(h ? { h } : {}) })).join('');
-  const tbl = (tb, w0) => { const k = tb.num ? K : 0, p = anchos(tb), s = p.reduce((x, y) => x + y), ws = p.map(x => Math.round(x / s * (w0 - k))), al = { 1: 380, 2: 640, 3: 960 }[tb.alto] || 380, fl = [];
+  const tbl = (tb, w0) => { const k = tb.num ? K : 0, p = anchos(tb, w0 / W), s = p.reduce((x, y) => x + y), ws = p.map(x => Math.round(x / s * (w0 - k))), al = { 1: 380, 2: 640, 3: 960 }[tb.alto] || 380, fl = [];
     if (tb.h.some(plain)) fl.push((k ? celda('', K, { gris: 1 }) : '') + tb.h.map((x, j) => celda(P(R(x, { b: 1 })), ws[j], { gris: 1 })).join(''));
     tb.rows.forEach((r, i) => fl.push({ alto: !pau && r.c.some(vacia) ? al : 0, c: (k ? kc(i + 1) : '') + r.c.map((x, j) => celda(vacia(x) && !pau ? '' : P(R(hw(x))), ws[j])).join('') })); return tabla([...(k ? [K] : []), ...ws], fl); };
   const junta = l => l.map((f, i) => { const k = x => i < l.length - 1 ? x.replace(/<w:pPr>/g, '<w:pPr><w:keepNext/>') : x; return f.c ? { ...f, c: k(f.c) } : k(f); }); // la tabla no se separa entre páginas
-  for (const [i, it] of ev.items.entries()) {
-    if (pau && !conPauta(it)) continue; const t = it.type, n = cuantasG(it), cab = plain(it.title) || (pau ? plain(it.bt) || PZ[t].name : '');
+  const lad = it => !pau && !ev.easy && it.img ? it.lad : '', fin = P('', { af: 0, l: 20 }).replace('lineRule="auto"', 'lineRule="exact"');
+  /* imagen a un costado: dos casillas sin borde, para que quede igual en cualquier versión de Word */
+  const costado = async (it, l, w, ps, arma) => { // ps: párrafos; van al lado los que caben junto a la imagen y el resto sigue abajo
+    const p = { S: .25, M: .38, L: .5 }[it.iw] || .38, g = 220, a = Math.round(w * p), b = w - a - g, im = await imagen(it.img, 1, a, 7200), [, x, y] = im.match(/cx="(\d+)" cy="(\d+)"/) || [0, 635, 635], ren = b / 108, k = junto(ps, y / 635 / 275 * ren, ren);
+    const ci = celda(P(im), a), ct = celda(arma(ps.slice(0, k)), b), cg = celda('', g); return tabla(l === 'i' ? [a, g, b] : [b, g, a], [l === 'i' ? ci + cg + ct : ct + cg + ci], { sin: 1, m0: 1 }) + hueco(3) + (k < ps.length ? arma(ps.slice(k)) : ''); };
+  const blL = l => bl(l.join('\n'));
+  const una = async (it, i, W, o) => {
+    if (pau && !conPauta(it)) return; const t = it.type, n = cuantasG(it), cab = plain(it.title) || (pau ? plain(it.bt) || PZ[t].name : '');
     if (cab) o.push(P(run(rom[i] + cab, { b: 1, f: 'Lexend' }), { k: 1, be: 180 })); if (!pau && plain(it.ins)) o.push(P(R(it.ins), { k: 1, af: 80 }));
-    const im = !pau && it.img ? await imagen(it.img, IW(it), t === 'rec' ? W - 400 : W, 7200) : '', foto_ = im ? P(im, { jc: 'center' }) : '';
-    if (t === 'exp') o.push(foto_ + bl(it.body));
+    const l = plain(it.body) && lad(it), im = !pau && it.img && !l ? await imagen(it.img, IW(it), t === 'rec' ? W - 400 : W, 7200) : '', foto_ = im ? P(im, { jc: 'center' }) : '';
+    if (t === 'exp') { if (l) o.push(await costado(it, l, W, trozos(it.body, /\n/), blL)); else o.push(foto_ + bl(it.body)); }
     if (t === 'img') o.push(foto_ + (plain(it.pie) ? P(R(it.pie, { z: Z - 1 }), { jc: 'center' }) : ''));
-    if (t === 'rec') o.push(tabla([W], [celda((plain(it.bt) ? H3(it.bt) : '') + foto_ + bl(it.body) + (it.tb ? tbl(it.tb, W - 300) + P('', { af: 0 }) : ''), W, { gris: it.est === 'clave' })]), hueco());
+    if (t === 'rec') o.push(tabla([W], [celda((plain(it.bt) ? H3(it.bt) : '') + foto_ + (l ? await costado(it, l, W - 280, trozos(it.body, /\n/), blL) : bl(it.body)) + (it.tb ? tbl(it.tb, W - 300) + P('', { af: 0 }) : ''), W, { gris: it.est === 'clave' })]), hueco());
     if (t === 'tab') o.push(tbl(it.tb, W), hueco());
-    if (t === 'txt') for (const p of it.parts) await cuerpo(p);
-    if (t === 'esp') o.push(it.modo === 'cua' ? tabla([W], [{ alto: Math.min(30, Math.max(1, +it.n || 1)) * 400, c: celda('', W) }]) + hueco() : lins(it.n));
+    if (t === 'txt') for (const p of it.parts) {
+      const l = p.verse || p.cols == 1 ? !p.num && plain(p.body) && lad(p) : ''; if (!l) { await cuerpo(p); continue; }
+      if (plain(p.title)) o.push(P(run(p.title, { b: 1, z: Z + 2 }), { k: 1 })); if (p.src?.trim()) o.push(P(run(p.src, { z: Z - 1 }), { k: 1 }));
+      o.push(await costado(p, l, W, trozos(p.body, p.verse ? /\n\s*\n/ : /\n/), b => b.map(x => P(R(x), { af: p.verse ? 200 : 80 })).join('')));
+    }
+    if (t === 'esp') o.push(it.modo === 'cua' ? tabla([W], [{ alto: Math.min(30, Math.max(1, +it.n || 1)) * 400, c: celda('', W) }]) + hueco() : lins(it.n, W));
     if (t === 'pre') { let sk = ''; it.rows.forEach((r, j) => {
       if (pau) { const k = n > 1 ? K : 0; return o.push(tabla([...(k ? [K] : []), W - k], [(k ? kc(j + 1) : '') + celda((plain(r.q) ? P(R(r.q)) : '') + (plain(r.crit) ? P(R('<b>Respuesta esperada:</b> ' + r.crit)) : '') || P(''), W - k)])); };
       if (it.hab && r.sk && r.sk !== sk) o.push(P(run(r.sk, { b: 1, f: 'Lexend', z: Z - .5 }), { k: 1, be: 100 })); sk = r.sk;
       if (plain(r.q)) o.push(P((n > 1 ? run(j + 1 + '. ', { b: 1 }) : '') + R(r.q), { k: 1, ...(n > 1 ? { h: 380 } : {}) })); o.push(lins(r.esp, W), hueco());
     }); if (pau) o.push(hueco()); }
     if (t === 'alt') {
-      if (pau) { o.push(P(run(it.parts.map((p, j) => `${j + 1}. ${p.ok == null ? '¿?' : LT[p.ok]}`).join('     '), { b: 1 }))); continue; }
+      if (pau) { o.push(P(run(it.parts.map((p, j) => `${j + 1}. ${p.ok == null ? '¿?' : LT[p.ok]}`).join('     '), { b: 1 }))); return; }
       const col = ev.easy ? 1 : +it.cols, w = col > 1 ? W / 2 : W, fl = []; let g = []; const fila = () => { if (g.length) fl.push(g.length < col ? celda(g[0], W, { span: 2 }) : g.map(x => celda(x, w)).join('')); g = []; };
       for (const [j, p] of it.parts.entries()) { const im = await imagen(p.img, IW(p), w - 300, 5000); g.push(P(run(j + 1 + '. ', { b: 1 }) + R(p.q), { h: 380 }) + (im ? P(im, { jc: 'center' }) : '') + p.a.map((x, k) => P(run(LT[k] + ') ') + R(x), { h: 760, af: 20 }).replace('w:hanging="760"', 'w:hanging="330"')).join('')); if (g.length >= col) fila(); }
       fila(); if (fl.length) o.push(tabla(col > 1 ? [w, w] : [W], fl), hueco());
@@ -206,14 +230,19 @@ async function wordGuia(ev, pau) {
     if (t === 'vf') { const v = 1100, w = W - K - v; o.push(tabla([K, w, v], it.rows.map((r, j) => kc(j + 1) + celda(P(R(r.q)) + (pau ? r.ok === 'F' && plain(r.crit) ? P(R('<b>Corrección:</b> ' + r.crit)) : '' : +it.just ? lins(it.just, w - 300) : ''), w) + celda(P(run(pau ? r.ok || '¿?' : 'V      F', { b: 1 }), { jc: 'center' }), v))), hueco()); }
     if (t === 'com') { const c = caja(it); if (!pau && it.caja && c.length) o.push(tabla([W], [celda(P(run(c.join('        '), { b: 1 }), { jc: 'center', be: 40 }), W)]), hueco()); trozos(it.body, /\n/).forEach(x => o.push(P(R(hw(x)), { af: 80, l: pau ? 0 : 400 }))); }
     if (t === 'par') {
-      if (pau) { o.push(P(R(it.rows.map(r => `${r.c}: <b>${LT[it.ord.indexOf(r.id)]}</b>`).join('     ')))); continue; }
+      if (pau) { o.push(P(R(it.rows.map(r => `${r.c}: <b>${LT[it.ord.indexOf(r.id)]}</b>`).join('     ')))); return; }
       const DD = [...it.rows, ...it.ext], A = 3100, C = W - A - 2 * K, g = { gris: 1 }; o.push(tabla([K, A, K, C], junta([celda('', K, g) + celda(P(run('Concepto', { b: 1 })), A, g) + celda('', K, g) + celda(P(run('Definición', { b: 1 })), C, g), ...it.ord.map((id, k) => (it.rows[k] ? celda('', K) + celda(P(R(it.rows[k].c)), A) : celda('', K + A, { span: 2 })) + kc(LT[k]) + celda(P(R(DD.find(x => x.id === id).d)), C))])), hueco());
     }
     if (t === 'sec') {
-      if (pau) { o.push(P(R(it.rows.map((r, k) => `${LUG[k]}: <b>${it.ord.indexOf(r.id) + 1}</b>`).join('     ')))); continue; }
+      if (pau) { o.push(P(R(it.rows.map((r, k) => `${LUG[k]}: <b>${it.ord.indexOf(r.id) + 1}</b>`).join('     ')))); return; }
       const w = Math.floor(W / n), ws = Array(n).fill(w); o.push(tabla([K, W - K], junta([...it.ord.map((id, k) => kc(k + 1) + celda(P(R(it.rows.find(r => r.id === id).t)), W - K)), '']).slice(0, -1)), P('', { af: 0, l: 120, k: 1 }), tabla(ws, [ws.map((_, k) => celda(P(run(LUG[k], { z: 9.5 }), { jc: 'center', k: 1 }), w, { gris: 1 })).join(''), { alto: 620, c: ws.map(() => celda('', w)).join('') }]), hueco());
     }
     if (t === 'aut') { const c = 1600, A = W - c * it.lv.length; o.push(tabla([A, ...it.lv.map(() => c)], junta([celda('', A, { gris: 1 }) + it.lv.map(x => celda(P(R(x, { b: 1 }), { jc: 'center' }), c, { gris: 1 })).join(''), ...it.rows.map(r => celda(P(R(r.q)), A) + it.lv.map(() => celda('', c)).join(''))])), hueco()); }
+  };
+  for (const u of unidades(ev)) {
+    if (u.length < 2 || pau || ev.easy) { for (const i of u) await una(ev.items[i], i, W, o); continue; }
+    const g = 240, a = Math.round((W - g) * (ev.items[u[0]].an || 50) / 100), ws = [a, W - g - a], c = []; for (const [k, i] of u.entries()) { const p = []; await una(ev.items[i], i, ws[k], p); c.push(celda(p.join('') + fin, ws[k])); }
+    o.push(tabla([ws[0], g, ws[1]], [c[0] + celda('', g) + c[1]], { sin: 1, m0: 1 }), hueco(3));
   }
   return empaca();
 }
