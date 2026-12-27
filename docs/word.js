@@ -42,25 +42,28 @@ async function word(ev) {
   if (ob && inD) o.push(tabla([4700, W - 4700], [celda(cO, 4700) + celda(cI, W - 4700)]), hueco()); else if (ob || inD) o.push(tabla([W], [celda(ob ? cO : cI, W)]), hueco());
   if (plain(ev.ins)) o.push(tabla([W], [celda(H3('Instrucciones') + li(ev.ins), W)]), hueco());
   const K = 600, kc = n => celda(P(run(String(n), { b: 1 }), { jc: 'center' }), K);
-  const texto = async (p, desde, k, dev) => {
-    const m = !k ? 'Lee el texto.' : `Lee el texto y responde ${dev ? (k > 1 ? 'las preguntas' : 'la pregunta') : k > 1 ? `las preguntas ${desde} a ${desde + k - 1}` : `la pregunta ${desde}`}.`;
+  const DV = desarrollo(ev), rubrica = r => { if (r.rub) { const a = 2100, b = Math.floor((W - a) / r.rub.lv.length); o.push(hueco(2), tabla([a, ...r.rub.lv.map(() => b)], [celda(P(run('Qué se evalúa', { b: 1 })), a, { gris: 1 }) + r.rub.lv.map(l => celda(P(run(`${l.n} (${pl(+l.p || 0, 'punto')})`, { b: 1 })), b, { gris: 1 })).join(''), ...r.rub.rows.map(x => celda(P(R(x.c, { b: 1 })), a) + x.d.map(y => celda(P(R(y)), b)).join(''))])); } o.push(hueco(8)); }; let nd = 0;
+  const texto = async (p, desde, k, dev, d = 0) => {
+    const m = d ? leeY(desde, k, d) : !k ? 'Lee el texto.' : `Lee el texto y responde ${dev ? (k > 1 ? 'las preguntas' : 'la pregunta') : k > 1 ? `las preguntas ${desde} a ${desde + k - 1}` : `la pregunta ${desde}`}.`;
     o.push(P(run(m), { k: 1 })); if (p.title.trim()) o.push(P(run(p.title, { b: 1, z: Z + 2 }), { k: 1 })); if (p.src?.trim()) o.push(P(run(p.src, { z: Z - 1 }), { k: 1 })); const im = await imagen(p.img, IW(p), W, 7200); if (im) o.push(P(im, { jc: 'center' }));
     const ps = trozos(p.body, p.verse ? /\n\s*\n/ : /\n/); if (!ps.length) return; o.push(P('', { af: 0, l: 40, sec: sec(1) })); const c = ev.easy || p.verse ? 1 : +p.cols || 1;
     ps.forEach((x, i) => o.push(P(R(x), { ln: p.num, af: p.verse ? 200 : 80, sec: i === ps.length - 1 ? sec(c, p.num) : '' })));
   };
   for (const [i, it] of ev.items.entries()) {
-    const c = cuantas(it); let n = it.n0; const cada = (+it.pts || 0) + justif(it);
-    o.push(P(run(`${ROM[i]}. ${it.title}`, { b: 1, f: 'Lexend' }) + `<w:r><w:tab/></w:r>` + run(`${pl(c, 'pregunta')}${it.type !== 'dev' && c > 1 ? ` · ${pl(cada, 'punto')} cada una` : ''} · ${pl(puntos(it), 'punto')}`, { z: Z - 1 }), { k: 1, be: 180, tab: W }));
+    if (DV.oculto(it)) { nd += it.rows.length; continue; }
+    const junto = it.type === 'alt' ? DV.en(it) : [], sue = it.type === 'dev' ? it.rows.filter(r => !DV.puestas.has(r)) : null, c = sue ? sue.length : cuantas(it), pt = sue ? sue.reduce((a, r) => a + max1(r), 0) : puntos(it) + junto.reduce((a, x) => a + max1(x.r), 0); let n = it.n0; const cada = (+it.pts || 0) + justif(it);
+    o.push(P(run(`${DV.rom[i]}. ${it.title}`, { b: 1, f: 'Lexend' }) + `<w:r><w:tab/></w:r>` + run(`${pl(c, 'pregunta')}${it.type !== 'dev' && c > 1 ? ` · ${pl(cada, 'punto')} cada una` : ''}${junto.length ? ` · ${junto.length} de desarrollo` : ''} · ${pl(pt, 'punto')}`, { z: Z - 1 }), { k: 1, be: 180, tab: W }));
     if (plain(it.ins)) o.push(P(R(it.ins), { k: 1, af: 80 }));
     if (it.type === 'vf' && it.just) o.push(P(run(`${soloF(it) ? 'Justifica solo las que marques como falsas' : 'Justifica todas tus respuestas'}, en ${it.just > 1 ? 'las líneas' : 'la línea'} de la hoja de respuestas.`), { k: 1, af: 80 }));
     if (it.type === 'alt') {
       const col = ev.easy ? 1 : +it.cols, w = col > 1 ? W / 2 : W; let g = [], filas = [];
       const fila = () => { if (g.length) filas.push(g.length < col ? celda(g[0], W, { span: 2 }) : g.map(x => celda(x, w)).join('')); g = []; }, sale = () => { fila(); if (filas.length) o.push(tabla(col > 1 ? [w, w] : [W], filas), hueco()); filas = []; };
+      let dt = []; const cierra = () => { sale(); for (const x of dt) { o.push(tabla([W], [celda(P(run(x.cab, { b: 1 }) + run(` (${pl(max1(x.r), 'punto')}). Escribe tu respuesta en la hoja de respuestas.`, { z: Z - 1 }), { k: 1 }) + P(R(x.r.q)), W)])); rubrica(x.r); } dt = []; };
       for (const [j, p] of it.parts.entries()) {
-        if (p.k === 'txt') { sale(); let k = 0; while (it.parts[j + 1 + k]?.k === 'q') k++; await texto(p, n, k); continue; }
+        if (p.k === 'txt') { cierra(); dt = DV.de(p); let k = 0; while (it.parts[j + 1 + k]?.k === 'q') k++; await texto(p, n, k, false, dt.length); continue; }
         const im = await imagen(p.img, IW(p), w - 300, 5000);
         g.push(P(run(n++ + '. ', { b: 1 }) + R(p.q), { h: 380 }) + (im ? P(im, { jc: 'center' }) : '') + p.a.map((x, k) => P(run(LT[k] + ') ') + R(x), { h: 760, af: 20 }).replace('w:hanging="760"', 'w:hanging="330"')).join('')); if (g.length >= col) fila();
-      } sale(); continue;
+      } cierra(); continue;
     }
     for (const p of it.parts) await texto(p, n, c, it.type === 'dev');
     if (it.type === 'vf') o.push(tabla([K, W - K], it.rows.map(r => kc(n++) + celda(P(R(r.q)), W - K))), hueco());
@@ -70,8 +73,8 @@ async function word(ev) {
       const w = Math.floor(W / c), ws = Array(c).fill(w); o.push(tabla(ws, [ws.map((_, k) => celda(P(run(String(n++), { b: 1 }), { jc: 'center', k: 1 }), w, { gris: 1 })).join(''), { alto: 620, c: ws.map(() => celda(P('', { k: 1 }), w)).join('') }, ws.map((_, k) => celda(P(run(LUG[k], { z: 9.5 }), { jc: 'center' }), w)).join('')]), hueco());
     }
     if (it.type === 'dev') it.rows.forEach((r, j) => {
-      o.push(tabla([K, W - K], [kc(j + 1) + celda(P(R(r.q), { k: 1 }), W - K)]));
-      if (r.rub) { const a = 2100, b = Math.floor((W - a) / r.rub.lv.length); o.push(hueco(2), tabla([a, ...r.rub.lv.map(() => b)], [celda(P(run('Qué se evalúa', { b: 1 })), a, { gris: 1 }) + r.rub.lv.map(l => celda(P(run(`${l.n} (${pl(+l.p || 0, 'punto')})`, { b: 1 })), b, { gris: 1 })).join(''), ...r.rub.rows.map(x => celda(P(R(x.c, { b: 1 })), a) + x.d.map(y => celda(P(R(y)), b)).join(''))])); } o.push(hueco(8));
+      nd++; if (DV.puestas.has(r)) return; o.push(tabla([K, W - K], [kc(ev.ens ? nd : j + 1) + celda(P(R(r.q), { k: 1 }), W - K)]));
+      rubrica(r);
     });
   }
   // letras incrustadas, con el formato que pide Word: los primeros 32 bytes van mezclados con una clave

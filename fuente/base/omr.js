@@ -437,7 +437,7 @@ function grade(t, r) {
     const g = t.tags[q]; if (g) { const z = tags[g] ??= [0, 0]; z[1] += v + jp; if (ok) z[0] += v + j; }
   }
   p = Math.max(0, p); let pd = 0;
-  t.dev.forEach((d, i) => { if (!d.max) return; max += d.max; const v = r.d?.[i]; if (v == null) pd++; else p += v; });
+  t.dev.forEach((d, i) => { if (!d.max) return; max += d.max; const v = r.d?.[i]; if (v == null) pd++; else { p += v; if (d.sk) { const z = tags[d.sk] ??= [0, 0]; z[0] += v; z[1] += d.max; } } });
   p = Math.round(p * 100) / 100;
   return { p, max, good, bad, om, noKey, pend: pd + pj, pd, pj, just, st, tags, nota: nota(p, max, t), pct: max ? p / max : 0 };
 }
