@@ -152,7 +152,7 @@ function render() {
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.n === nav));
   let html;
   if (r.v === 'p' && T(r.id)) html = vTest(T(r.id), r.tab || (T(r.id).ev && !hayPauta(T(r.id)) ? 'elaborar' : 'escanear'));
-  else if (r.v === 'c' && C(r.id)) html = vCourse(C(r.id));
+  else if (r.v === 'c' && C(r.id)) html = vCourse(C(r.id), r.tab);
   else if (r.v === 'cursos') html = vCourses();
   else if (r.v === 'datos') html = vData();
   else if (r.v === 'ensayos') html = vEns(r.id);
@@ -456,13 +456,6 @@ function parseList(s, from = []) {
   }
   return out.sort((a, b) => a.n - b.n);
 }
-function vCourse(c) {
-  const ts = tests().filter(t => t.courses.includes(c.id)).reverse(), R = ts.map(t => Object.fromEntries(results(t, c.id).map(r => [r.n, OMR.grade(t, r).nota])));
-  return `<div class="row sp"><h1>${h(c.name)}</h1><button data-a="renC">Editar curso y logo</button></div><p class="s">${h([c.cole, c.students.length + ' estudiantes', logoOf(c.logo) ? 'con logo' : 'sin logo propio'].filter(Boolean).join(' · '))}</p>
-  ${c.students.length ? `<div class="scroll"><table><thead><tr><th class="n">N°</th><th>Estudiante</th>${ts.map(t => `<th class="n">${h(t.title)}</th>`).join('')}${ts.length > 1 ? '<th class="n">Promedio</th>' : ''}</tr></thead><tbody>${c.students.map(s => { const v = R.map(r => r[s.n]), ok = v.filter(x => x != null); return `<tr data-a="stu" data-n="${s.n}" tabindex="0"><td class="n">${s.n}</td><td>${h(s.name)}</td>${v.map((x, i) => `<td class="n ${x < ts[i].pass ? 'low' : ''}">${nf(x)}</td>`).join('')}${ts.length > 1 ? `<td class="n"><b>${ok.length ? nf(ok.reduce((a, b) => a + b) / ok.length) : '–'}</b></td>` : ''}</tr>`; }).join('')}</tbody></table></div><p class="s" style="margin-top:8px">Toca un nombre para corregirlo o quitarlo. El número de lista se mantiene, porque une a cada estudiante con sus hojas.</p>` : ''}
-  <h2>Agregar estudiantes</h2><form id="addS"><label>Uno por línea<textarea id="as_list" rows="4"></textarea></label><div class="row" style="margin-top:12px"><button class="pri">Agregar</button><button type="button" class="lnk" data-a="delC">Eliminar curso</button></div></form>`;
-}
-
 /* ---------- datos ---------- */
 const vData = () => `<h1>Tus datos</h1><p>${db ? 'Tus cursos, pautas y resultados se guardan en tu espacio privado de esta página. Al abrirla con tu cuenta en otro dispositivo, verás lo mismo.' : 'Por ahora los datos están solo en este dispositivo.'} Este dispositivo conserva una copia: si es compartido, bórrala al terminar.</p><p>Las fotos de las hojas no se guardan: se leen en tu dispositivo y se olvidan al cerrar la página. Solo la opción «Sugerir puntaje con IA» envía a Claude la foto que elijas.</p>
 <h2>Respaldo</h2><div class="row"><button class="pri" data-a="bak">Descargar respaldo</button><label class="btn" for="rest">Recuperar respaldo</label><input id="rest" type="file" accept=".json" data-c="rest" hidden></div>
@@ -628,13 +621,13 @@ const act = {
   devx() { dlg.close(); render(); },
   delDev(b) { b.closest('.dv').remove(); },
   dupT() { const t = clone(T(cur.id)), u = tests().map(x => x.code), e = get('e-' + t.id); t.id = uid(); delete t.imp; t.at = Date.now(); t.title = 'Copia de ' + t.title; do t.code = 1 + Math.floor(Math.random() * 4094); while (u.includes(t.code)); put('t-' + t.id, t); if (e) put('e-' + t.id, { id: t.id, ev: { ...(e.base || e.ev), title: t.title } }); location.hash = `p-${t.id}-ajustes`; setTimeout(() => toast('Prueba duplicada, sin resultados'), 60); },
-  async delT() { const t = T(cur.id); if (!await ask(`Se eliminará «${t.title}» con todos sus resultados. No se puede deshacer.`, 'Eliminar prueba')) return; [...new Set([...Object.keys(docs), ...Object.keys(pend)])].filter(i => i.startsWith(`r-${t.id}-`)).forEach(del); if (t.ev) { const im = imgs(get('e-' + t.id)); del('e-' + t.id); im.filter(i => !all('').some(d => JSON.stringify(d).includes(`"${i}"`))).forEach(i => del('g-' + i)); } del('t-' + t.id); location.hash = 'pruebas'; },
-  async delC() { const c = C(cur.id), ts = tests().filter(t => t.courses.includes(c.id)); if (!await ask(`Se eliminará ${c.name}${ts.length ? ` y sus resultados en ${ts.length} ${ts.length === 1 ? 'prueba' : 'pruebas'}` : ''}. No se puede deshacer.`, 'Eliminar curso')) return; ts.forEach(t => { if (get(`r-${t.id}-${c.id}`)) del(`r-${t.id}-${c.id}`); put('t-' + t.id, { ...t, courses: t.courses.filter(x => x !== c.id) }); }); del('c-' + c.id); location.hash = 'cursos'; },
+  async delT() { const t = T(cur.id); if (!await ask(`Se eliminará «${t.title}» con todos sus resultados. No se puede deshacer.`, 'Eliminar prueba')) return; [...new Set([...Object.keys(docs), ...Object.keys(pend)])].filter(i => i.startsWith(`r-${t.id}-`)).forEach(del); if (t.ev) { const im = imgs(get('e-' + t.id)); del('e-' + t.id); im.filter(i => !all('').some(d => JSON.stringify(d).includes(`"${i}"`))).forEach(i => del('g-' + i)); } all('n-').filter(x => x.t === t.id).forEach(x => del('n-' + x.id)); del('t-' + t.id); location.hash = 'pruebas'; },
+  async delC() { const c = C(cur.id), ts = tests().filter(t => t.courses.includes(c.id)); if (!await ask(`Se eliminará ${c.name}${ts.length ? ` y sus resultados en ${ts.length} ${ts.length === 1 ? 'prueba' : 'pruebas'}` : ''}, con todas sus calificaciones. No se puede deshacer.`, 'Eliminar curso')) return; ts.forEach(t => { if (get(`r-${t.id}-${c.id}`)) del(`r-${t.id}-${c.id}`); put('t-' + t.id, { ...t, courses: t.courses.filter(x => x !== c.id) }); }); all('n-').filter(x => x.c === c.id).forEach(x => lbQuita(x.id, c.id)); del('c-' + c.id); location.hash = 'cursos'; },
   renC() { const c = C(cur.id); dlg.innerHTML = `<form id="renF"><div class="grid g2"><label>Nombre del curso<input id="ren" required maxlength="20" value="${h(c.name)}"></label>${coleBox(c.cole, c.logo)}</div>${courses().length > 1 ? '<label class="ck" style="margin-top:8px"><input type="checkbox" id="c_all"> Usar este establecimiento y logo en todos mis cursos</label>' : ''}<div class="row" style="margin-top:12px"><button class="pri">Guardar</button><button type="button" data-a="closeD">Cancelar</button></div></form>`; dlg.showModal(); },
   stu(b) { const s = C(cur.id).students.find(x => x.n === +b.dataset.n); dlg.innerHTML = `<form id="stuF" data-n="${s.n}"><label>Estudiante N° ${s.n}<input id="stN" required maxlength="60" value="${h(s.name)}"></label><div class="row" style="margin-top:12px"><button class="pri">Guardar</button><button type="button" data-a="closeD">Cancelar</button><button type="button" class="lnk" data-a="delS" data-n="${s.n}">Quitar del curso</button></div></form>`; dlg.showModal(); },
   async delS(b) {
-    const c = clone(C(cur.id)), n = +b.dataset.n; if (!await ask('Se quitará de la lista y se borrarán sus resultados.', 'Quitar')) return;
-    tests().filter(t => t.courses.includes(c.id) && results(t, c.id).some(r => r.n === n)).forEach(t => putRes(t, c.id, n, null)); c.students = c.students.filter(s => s.n !== n); put('c-' + c.id, c); dlg.close(); render();
+    const c = clone(C(cur.id)), n = +b.dataset.n; if (!await ask('Se quitará de la lista y se borrarán sus resultados y calificaciones.', 'Quitar')) return;
+    tests().filter(t => t.courses.includes(c.id) && results(t, c.id).some(r => r.n === n)).forEach(t => putRes(t, c.id, n, null)); all('n-').filter(x => x.c === c.id && get(`r-${x.id}-${c.id}`)?.res[n]).forEach(x => putRes(x, c.id, n, null)); c.students = c.students.filter(s => s.n !== n); put('c-' + c.id, c); dlg.close(); render();
   },
   bak() { const o = {}; [...new Set([...Object.keys(docs), ...Object.keys(pend)])].forEach(i => { const v = get(i); if (v) o[i] = v; }); save(`Respaldo Lapiz Mina ${today()}.json`, JSON.stringify({ app: 'lapiz-mina', v: 1, docs: o })); },
   async wipe() { const n = Object.keys(pend).length, solo = !db; if (!await ask(solo || n ? 'Hay datos que solo existen en este dispositivo y se perderán. Descarga un respaldo antes.' : 'Se borrará la copia de este dispositivo. Tus datos en línea se mantienen y volverán a aparecer si abres la página con tu cuenta.', 'Borrar copia')) return; clearTimeout(saver); try { Object.keys(localStorage).filter(k => k.startsWith('lm:')).forEach(k => localStorage.removeItem(k)); } catch {} if (solo || n) { pend = {}; if (solo) docs = {}; } main.innerHTML = '<div class="wrap"><h1>Copia borrada</h1><p>Ya puedes cerrar esta página.</p></div>'; }
@@ -669,7 +662,7 @@ const chg = {
     } catch { toast('No se pudo leer ese archivo.'); }
   },
   async rest(e) {
-    try { const j = JSON.parse(await e.files[0].text()); if (j.app !== 'lapiz-mina') throw 0; const k = Object.entries(j.docs).filter(([i, v]) => /^[ctrgebo]-[\w-]+$/.test(i) && v && typeof v === 'object'); if (!await ask(`El respaldo tiene ${k.length} elementos. Se sumarán a tus datos y reemplazarán los que coincidan.`, 'Recuperar')) return; k.forEach(([i, v]) => put(i, v)); render(); toast('Respaldo recuperado'); } catch { toast('Ese archivo no es un respaldo de Lápiz Mina.'); }
+    try { const j = JSON.parse(await e.files[0].text()); if (j.app !== 'lapiz-mina') throw 0; const k = Object.entries(j.docs).filter(([i, v]) => /^[ctrgebon]-[\w-]+$/.test(i) && v && typeof v === 'object'); if (!await ask(`El respaldo tiene ${k.length} elementos. Se sumarán a tus datos y reemplazarán los que coincidan.`, 'Recuperar')) return; k.forEach(([i, v]) => put(i, v)); render(); toast('Respaldo recuperado'); } catch { toast('Ese archivo no es un respaldo de Lápiz Mina.'); }
   }
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b && !b.disabled) act[b.dataset.a]?.(b); });

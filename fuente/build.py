@@ -15,7 +15,7 @@ cut('async function aiGrade(', '/* ---------- análisis ---------- */', '')
 rep("  ai(e) { if (e.files[0]) aiGrade(+e.dataset.i, e.files[0]); },\n", '')
 cut('/* ---------- datos ---------- */', 'function demo() {', src('datos.js'))
 cut('  bak() {', '};\nfunction setKey', "  bak() { save(`Respaldo Lapiz Mina ${today()}.json`, JSON.stringify({ app: 'lapiz-mina', v: 1, docs })); }\n")
-cut('/* Conserva lo que se estaba escribiendo', 'connect();', (S / 'ensayos.js').read_text() + '\n' + src('boot.js')); js = js[:js.index('connect();')] + '}\n'
+cut('/* Conserva lo que se estaba escribiendo', 'connect();', (S / 'ensayos.js').read_text() + '\n' + (S / 'libro.js').read_text() + '\n' + src('boot.js')); js = js[:js.index('connect();')] + '}\n'
 rep("[...new Set([...Object.keys(docs), ...Object.keys(pend)])].filter(i => i.startsWith(`r-${t.id}-`))", "Object.keys(docs).filter(i => i.startsWith(`r-${t.id}-`))")
 rep("for (let i = 1; i < 128; i++) if (!u.includes(i)) return i; return 0;", "const f = Array.from({ length: 127 }, (_, i) => i + 1).filter(i => !u.includes(i)); return f[Math.floor(Math.random() * f.length)] || 0;")
 rep("Rúbrica (opcional, no se imprime; la usa la sugerencia con IA)", "Rúbrica (opcional, no se imprime)")
