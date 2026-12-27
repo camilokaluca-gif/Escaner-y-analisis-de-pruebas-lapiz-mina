@@ -151,7 +151,11 @@ function piezasPauta(ev) {
   ev.items.forEach((it, i) => {
     o.push(`<div class="it"><span>${RM[i] ? RM[i] + '. ' : ''}${esc(it.title)}</span><small>${pl(puntos(it), 'punto')}</small></div>`);
     if (it.type === 'dev') it.rows.forEach((r, j) => o.push(`<table class="tb"><tr><td class="k">${ev.ens ? ++nd : j + 1}</td><td>${br(r.q)}${plain(r.crit) ? `<br><b>Respuesta esperada:</b> ${br(r.crit)}` : ''}</td><td style="width:110pt">${pl(max1(r), 'punto')}${r.rub ? ', con rúbrica' : ''}</td></tr></table>`));
-    else o.push(`<div class="kg">${pauta(it).map(k => `<span>${n++}. <b>${k || '¿?'}</b></span>`).join('')}</div>`);
+    else {
+      o.push(`<div class="kg">${pauta(it).map(k => `<span>${n++}. <b>${k || '¿?'}</b></span>`).join('')}</div>`);
+      const j = it.type === 'alt' ? it.parts.filter(p => p.k === 'q').map((p, x) => [it.n0 + x, p]).filter(x => plain(x[1].ju)) : [];
+      if (j.length) { o.push('<div class="in" style="padding:6pt 0 3pt"><b>Justificación de las claves</b></div>'); for (const [x, p] of j) o.push(`<table class="tb"><tr><td class="k">${x}</td><td><b>${p.ok == null ? '¿?' : LT[p.ok] + ') ' + br(p.a[p.ok])}</b><br>${br(p.ju)}</td></tr></table>`); }
+    }
     if (justif(it)) o.push(`<div class="in" style="padding-top:4pt">${reglaVF(it)} Corriges a mano ${soloF(it) ? `solo las falsas bien marcadas: ${it.rows.flatMap((r, k) => r.ok === 'F' ? [it.n0 + k] : []).join(', ') || 'ninguna'}` : 'todas las justificaciones'}.</div>`);
   });
   return o.map((html, i) => ({ html, keep: html.startsWith('<div class="it"') }));
