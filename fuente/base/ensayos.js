@@ -17,6 +17,7 @@ function textosDe(t, r, g) {
 }
 const porTexto = (t, r, g) => { const l = textosDe(t, r, g); return l.length ? `<h3 style="margin-top:14px">Por texto</h3><div class="grid">${l.map(x => `<div class="s">${h(x.title)}: ${pc(x.ok / x.n)}<div class="bar"><i style="width:${x.ok / x.n * 100}%"></i></div></div>`).join('')}</div>` : ''; };
 const peso = (t, q) => +t.pts[q] || 1;
+const MAXD = 2; // en SIMCE, cada pregunta de desarrollo va de 0 a 2 puntos
 const banco = () => all('b-').sort((a, b) => a.code.localeCompare(b.code, 'es', { numeric: true }) || a.title.localeCompare(b.title, 'es'));
 const lim = () => ({ rep: 50, ref: 70, ...get('o-ens') });
 
@@ -107,6 +108,7 @@ function verTexto(id) {
 /* ---------- leer el Excel ---------- */
 const nor = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 function leerBanco(wb) {
+  const aj = [];
   const hoja = n => wb.Sheets[wb.SheetNames.find(x => nor(x) === n)], err = [];
   const filas = (n, cols) => {
     const s = hoja(n); if (!s) throw `No encontré la hoja «${n[0].toUpperCase() + n.slice(1)}». Usa la plantilla sin cambiar los nombres de sus hojas.`;
@@ -129,18 +131,18 @@ function leerBanco(wb) {
     t.qs.push({ q: x.q, a, ok, sk });
   }
   for (const x of D1) {
-    if (!x.code && !x.q && !x.crit) continue; const w = e => err.push(`Desarrollo, fila ${x.fila}: ${e}`), t = m.get(nor(x.code)), sk = hab(x.sk), max = Math.round(num(x.max, 0) * 2) / 2;
-    if (!t) { w(x.code ? `el texto ${x.code} no existe.` : 'falta el código del texto.'); continue; } if (!x.q) { w('falta la pregunta.'); continue; } if (!sk) { w('falta la habilidad.'); continue; } if (!(max > 0 && max <= 40)) { w('falta el puntaje (un número de 1 a 40).'); continue; }
+    if (!x.code && !x.q && !x.crit) continue; const w = e => err.push(`Desarrollo, fila ${x.fila}: ${e}`), t = m.get(nor(x.code)), sk = hab(x.sk), pide = Math.round(num(x.max, 0) * 2) / 2, max = Math.min(MAXD, pide);
+    if (!t) { w(x.code ? `el texto ${x.code} no existe.` : 'falta el código del texto.'); continue; } if (!x.q) { w('falta la pregunta.'); continue; } if (!sk) { w('falta la habilidad.'); continue; } if (!(max > 0 && max <= 40)) { w('falta el puntaje (1 o 2).'); continue; } if (pide > max) aj.push(x.fila);
     t.ds.push({ q: x.q, sk, max, esp: Math.min(28, Math.max(1, Math.round(num(x.esp, 6)) || 6)), crit: x.crit });
   }
-  const l = [...m.values()].filter(t => t.qs.length || t.ds?.length || (err.push(`${t.code}: no tiene preguntas completas.`), 0)); return { l, err };
+  const l = [...m.values()].filter(t => t.qs.length || t.ds?.length || (err.push(`${t.code}: no tiene preguntas completas.`), 0)); return { l, err, aj };
 }
 async function cargarBanco(buf) {
   if (!window.XLSX) return toast('El módulo de Excel aún se está cargando. Inténtalo en unos segundos.');
   let r; try { r = leerBanco(XLSX.read(buf)); } catch (e) { return toast(typeof e === 'string' ? e : 'No se pudo leer ese archivo.'); }
   if (!r.l.length) return toast(r.err[0] || 'Ese archivo no tiene textos con preguntas.');
   const b = banco(), igual = t => b.find(x => nor(x.code) === nor(t.code) && (nor(x.title) === nor(t.title) || t.body && x.body.slice(0, 80) === t.body.slice(0, 80))), nue = r.l.filter(t => !igual(t)).length, n = r.l.reduce((a, t) => a + t.qs.length, 0), nd = r.l.reduce((a, t) => a + (t.ds?.length || 0), 0);
-  dlg.innerHTML = `<h1>Cargar al banco</h1><p>${r.l.length} ${r.l.length === 1 ? 'texto' : 'textos'} con ${n} preguntas${nd ? ` y ${nd} de desarrollo` : ''}: ${nue} ${nue === 1 ? 'nuevo' : 'nuevos'} y ${r.l.length - nue} que ya tenías y se actualizan.</p>${r.err.length ? `<div class="box"><b>${r.err.length === 1 ? 'Hay 1 fila' : `Hay ${r.err.length} filas`} con problemas. No se cargarán:</b><ul>${r.err.slice(0, 15).map(e => `<li>${h(e)}</li>`).join('')}</ul>${r.err.length > 15 ? `<p>Y ${r.err.length - 15} más.</p>` : ''}</div>` : ''}<div class="row" style="margin-top:14px"><button class="pri" id="bkOk">Cargar</button><button data-a="closeD">Cancelar</button></div>`;
+  dlg.innerHTML = `<h1>Cargar al banco</h1><p>${r.l.length} ${r.l.length === 1 ? 'texto' : 'textos'} con ${n} preguntas${nd ? ` y ${nd} de desarrollo` : ''}: ${nue} ${nue === 1 ? 'nuevo' : 'nuevos'} y ${r.l.length - nue} que ya tenías y se actualizan.</p>${r.err.length ? `<div class="box"><b>${r.err.length === 1 ? 'Hay 1 fila' : `Hay ${r.err.length} filas`} con problemas. No se cargarán:</b><ul>${r.err.slice(0, 15).map(e => `<li>${h(e)}</li>`).join('')}</ul>${r.err.length > 15 ? `<p>Y ${r.err.length - 15} más.</p>` : ''}</div>` : ''}${r.aj.length ? `<p class="s">Desarrollo, ${r.aj.length === 1 ? 'fila' : 'filas'} ${r.aj.join(', ')}: el puntaje se ajustó a ${MAXD}, el máximo de SIMCE. Revisa que la respuesta esperada calce.</p>` : ''}<div class="row" style="margin-top:14px"><button class="pri" id="bkOk">Cargar</button><button data-a="closeD">Cancelar</button></div>`;
   $('#bkOk').onclick = () => {
     change(r.l.map(t => { const o = igual(t), ids = (l, v) => l.map(q => ({ ...q, id: v?.find(x => nor(x.q) === nor(q.q))?.id || uid() })), qs = ids(t.qs, o?.qs), ds = t.ds ? ids(t.ds, o?.ds) : o?.ds || [], id = o?.id || uid(); return ['b-' + id, { ...(o?.img ? { img: o.img, iw: o.iw } : {}), ...t, id, qs, ds }]; }));
     dlg.close(); location.hash === '#ensayos-banco' ? render() : location.hash = 'ensayos-banco'; toast('Banco actualizado');
@@ -171,7 +173,7 @@ function armarEnsayo() {
   const qid = {}, g = tx.map(b => ({ b, q: baraja(preg(b, v)).map(q => { const p = arma.mix && !fija(q.a) ? baraja(q.a.map((_, i) => i)) : null, id = uid(); qid[id] = q.id; return { k: 'q', id, q: q.q, a: p ? p.map(i => q.a[i]) : q.a, ok: p ? p.indexOf(q.ok) : q.ok, sk: q.sk, ...(p ? { pb: baraja(p.map((_, i) => i)) } : {}) }; }) }));
   const base = g.flatMap(x => x.q.map(q => q.id)); let ob = null, bs = 1e9; // de varias mezclas, la que deja menos preguntas iguales en el mismo lugar
   for (let i = 0; i < 60; i++) { const s = baraja(g).map(x => [x.b.id, baraja(x.q).map(q => q.id)]), pl = s.flatMap(x => x[1]), c = pl.filter((x, j) => x === base[j]).length; if (c < bs) { bs = c; ob = s.flatMap(x => [x[0], ...x[1]]); } }
-  const rows = dv.map(([tid, d]) => { const id = uid(); qid[id] = d.id; return { id, tid, sk: d.sk, q: d.q, esp: d.esp, max: d.max, crit: d.crit || '' }; });
+  const rows = dv.map(([tid, d]) => { const id = uid(); qid[id] = d.id; return { id, tid, sk: d.sk, q: d.q, esp: d.esp, max: Math.min(MAXD, d.max), crit: d.crit || '' }; });
   const id = uid(), ult = tests().find(x => x.id !== 'ejemploprueba' && (x.prof || x.cole)) || {}, title = arma.title.trim() || `Ensayo ${arma.ens} ${tests().filter(t => t.ens === arma.ens).length + 1}`, m = { title, prof: ult.prof || '', cole: ult.cole || '', logo: ult.logo || '', subject: 'Lengua y Literatura' };
   // si los renglones no caben en el reverso, se acortan un poco
   const pag = () => OMR.sheetPages({ ...blank(), ...m, code: 1, devB: false, forms: arma.forms, nQ: n, items: [{ type: 'alt', n, opt: max, title: 'Comprensión de lectura' }], dev: rows.map((r, i) => ({ max: r.max, esp: r.esp, name: `${rows.length > 1 ? i + 1 + '. ' : ''}${r.q.replace(/\s+/g, ' ')}` })) }).length; let corto = false;
@@ -183,7 +185,7 @@ function armarEnsayo() {
 Object.assign(act, {
   irEns() { dlg.close(); location.hash = 'ensayos-armar'; },
   async bkEj() { try { const r = await fetch('plantilla-ensayos.xlsx'); if (!r.ok) throw 0; cargarBanco(await r.arrayBuffer()); } catch { toast('No se pudo abrir el ejemplo. Revisa tu conexión.'); } },
-  bkVer(b) { const x = get('b-' + b.dataset.id), g = logoOf(x.img); dlg.innerHTML = `<h1>${h(x.title)}</h1><p class="s">${h([x.code, x.src, x.type, x.level].filter(Boolean).join(' · '))}</p>${g ? `<img alt="Imagen del texto" style="max-width:100%;max-height:340px;background:#fff" src="data:image/jpeg;base64,${g.d}">` : ''}<div class="row" style="margin:8px 0"><label class="btn" for="bkI">${g ? 'Cambiar imagen' : 'Agregar imagen'}</label><input type="file" id="bkI" accept="image/*" data-c="bkImg" data-id="${x.id}" hidden>${g ? `<button class="lnk" data-a="bkNoImg" data-id="${x.id}">Quitar imagen</button>` : ''}</div><p style="white-space:pre-line">${h(x.body)}</p><h2>${x.qs.length} preguntas</h2>${x.qs.map((q, i) => `<p><b>${i + 1}. ${h(q.q)}</b> <span class="tag">${q.sk}</span><br>${q.a.map((a, k) => `${k === q.ok ? '<b>✓ ' : ''}${L[k]}) ${h(a)}${k === q.ok ? '</b>' : ''}`).join('<br>')}</p>`).join('')}${x.ds?.length ? `<h2>${x.ds.length} de desarrollo</h2>${x.ds.map((q, i) => `<p><b>${i + 1}. ${h(q.q)}</b> <span class="tag">${q.sk}</span><br>${pt(q.max)} puntos, ${q.esp} renglones.${q.crit ? ` Respuesta esperada: ${h(q.crit)}` : ''}</p>`).join('')}` : ''}<p class="s">Para corregir el texto o las preguntas, cambia tu Excel y vuelve a cargarlo.</p><div class="row"><button data-a="closeD">Cerrar</button><button class="lnk" data-a="bkDel" data-id="${x.id}">Eliminar del banco</button></div>`; if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0; },
+  bkVer(b) { const x = get('b-' + b.dataset.id), g = logoOf(x.img); dlg.innerHTML = `<h1>${h(x.title)}</h1><p class="s">${h([x.code, x.src, x.type, x.level].filter(Boolean).join(' · '))}</p>${g ? `<img alt="Imagen del texto" style="max-width:100%;max-height:340px;background:#fff" src="data:image/jpeg;base64,${g.d}">` : ''}<div class="row" style="margin:8px 0"><label class="btn" for="bkI">${g ? 'Cambiar imagen' : 'Agregar imagen'}</label><input type="file" id="bkI" accept="image/*" data-c="bkImg" data-id="${x.id}" hidden>${g ? `<button class="lnk" data-a="bkNoImg" data-id="${x.id}">Quitar imagen</button>` : ''}</div><p style="white-space:pre-line">${h(x.body)}</p><h2>${x.qs.length} preguntas</h2>${x.qs.map((q, i) => `<p><b>${i + 1}. ${h(q.q)}</b> <span class="tag">${q.sk}</span><br>${q.a.map((a, k) => `${k === q.ok ? '<b>✓ ' : ''}${L[k]}) ${h(a)}${k === q.ok ? '</b>' : ''}`).join('<br>')}</p>`).join('')}${x.ds?.length ? `<h2>${x.ds.length} de desarrollo</h2>${x.ds.map((q, i) => `<p><b>${i + 1}. ${h(q.q)}</b> <span class="tag">${q.sk}</span><br>${pt(Math.min(MAXD, q.max))} puntos, ${q.esp} renglones.${q.crit ? ` Respuesta esperada: ${h(q.crit)}` : ''}</p>`).join('')}` : ''}<p class="s">Para corregir el texto o las preguntas, cambia tu Excel y vuelve a cargarlo.</p><div class="row"><button data-a="closeD">Cerrar</button><button class="lnk" data-a="bkDel" data-id="${x.id}">Eliminar del banco</button></div>`; if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0; },
   bkNoImg(b) { const x = { ...get('b-' + b.dataset.id) }, i = x.img; delete x.img; put('b-' + x.id, x); limpiaImg([i]); act.bkVer(b); render(); },
   async bkDel(b) { const x = get('b-' + b.dataset.id); if (!await ask(`Se eliminará «${x.title}» del banco. Los ensayos que ya lo usan y sus resultados se mantienen.`, 'Eliminar')) return; del('b-' + x.id); limpiaImg([x.img]); arma.sel.delete(x.id); dlg.close(); render(); },
   arAuto() { const n = elegir(); render(); toast(n ? `Elegí textos con ${n} preguntas en total` : 'No hay textos para elegir.'); },

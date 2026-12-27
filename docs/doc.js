@@ -91,7 +91,7 @@ function avisos(ev) {
       if (it.type === 'vf') { if (!plain(r.q)) w(`Pregunta ${n}: falta la sentencia.`, Q + 'q'); if (!r.ok) w(`Pregunta ${n}: indica si es verdadera o falsa.`, Q + 'q'); }
       if (it.type === 'par') { if (!plain(r.c)) w(`Pregunta ${n}: falta el concepto.`, Q + 'c'); if (!plain(r.d)) w(`Pregunta ${n}: falta la definición.`, Q + 'd'); }
       if (it.type === 'sec' && !plain(r.t)) w(`Secuencia: falta escribir el hecho ${j + 1}.`, Q + 't');
-      if (it.type === 'dev') { const N = ev.ens ? ++nd : j + 1; if (!plain(r.q)) w(`Desarrollo ${N}: falta la pregunta.`, Q + 'q'); if (ev.ens && !r.sk) w(`Desarrollo ${N}: elige la habilidad.`, Q + 'q'); if (r.rub?.rows.some(x => !plain(x.c) || x.d.some(y => !plain(y)))) w(`Desarrollo ${N}: hay casillas vacías en la rúbrica.`, Q + 'q'); }
+      if (it.type === 'dev') { const N = ev.ens ? ++nd : j + 1; if (!plain(r.q)) w(`Desarrollo ${N}: falta la pregunta.`, Q + 'q'); if (ev.ens && !r.sk) w(`Desarrollo ${N}: elige la habilidad.`, Q + 'q'); if (ev.ens === 'SIMCE' && max1(r) > 2) w(`Desarrollo ${N}: en SIMCE vale 2 puntos como máximo.`, Q + (r.rub ? 'q' : 'max')); if (r.rub?.rows.some(x => !plain(x.c) || x.d.some(y => !plain(y)))) w(`Desarrollo ${N}: hay casillas vacías en la rúbrica.`, Q + 'q'); }
       n++;
     });
     (it.ext || []).forEach((x, j) => plain(x.d) || w('Términos pareados: hay un distractor vacío.', `${P}ext.${j}.d`));
