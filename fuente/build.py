@@ -27,7 +27,7 @@ for f in V.iterdir(): shutil.copy(f, O)
 # editor de pruebas: página propia que se abre dentro de la app
 A = 'Atkinson Hyperlegible Next'; face = lambda n, f, w, st='normal': f"@font-face{{font-family:'{n}';src:url({f}.woff2) format('woff2');font-weight:{w};font-style:{st}}}\n"
 (O / 'elab.css').write_text(face(A, 'ah-400', 400) + face(A, 'ah-700', 700) + face(A, 'ah-400i', 400, 'italic') + face(A, 'ah-700i', 700, 'italic') + face('Lexend', 'lx-700', 700) + "@font-face{font-family:Archivo;src:url(archivo.woff2) format('woff2');font-weight:100 900;font-stretch:62% 125%}\n" + (S / 'elab.css').read_text())
-for f in ('plantilla-ensayos.xlsx', 'doc.js', 'word.js', 'ejemplo.js', 'campos.js', 'elab.js', 'guiadoc.js', 'guiaej.js', 'guia.js'): shutil.copy(S / f, O)
+for f in ('plantilla-ensayos.xlsx', 'doc.js', 'word.js', 'ejemplo.js', 'campos.js', 'elab.js', 'guiadoc.js', 'guiaej.js', 'pres.js', 'proyector.js', 'pptx.js', 'guia.js'): shutil.copy(S / f, O)
 CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src blob: mediastream:; connect-src 'self' https://0.peerjs.com wss://0.peerjs.com; manifest-src 'self'; frame-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'"
 (O / 'index.html').write_text(f'''<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{CSP}">
@@ -60,16 +60,16 @@ COLA = '<div id="host" aria-hidden="true"></div><div id="print"></div><div id="t
 <script src="omr.js"></script><script src="doc.js"></script><script src="word.js"></script><script src="ejemplo.js"></script><script src="campos.js"></script><script src="elab.js"></script></body></html>
 ''')
 (O / 'guia.html').write_text(f'''<!DOCTYPE html>
-<html lang="es"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{CSP}"><title>Guía</title><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="es"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{CSP.replace("frame-src 'self'", "frame-src https://www.youtube-nocookie.com")}"><title>Guía</title><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="elab.css"><style id="hojaP"></style></head><body data-app="guias" data-max="30">
 <header id="bar">{IC('bold', 'Negrita (Ctrl+B)', '<b>N</b>')}{IC('italic', 'Cursiva (Ctrl+I)', '<i>K</i>')}{IC('underline', 'Subrayado (Ctrl+U)', '<u>S</u>')}<button id="undo" data-a="undo" disabled>Deshacer</button>
-{PAPEL}{FIN}
+{PAPEL}{FIN.replace('<button data-a="word">', '<button class="solo-g" data-a="word">').replace('<button class="pri" data-a="print">', '<button class="pri solo-g" data-a="print">').replace('</span></header>', '<button class="solo-p" data-a="ppt">Descargar PPT</button><button class="pri solo-p" data-a="pres">Proyectar</button></span></header>')}
 <p id="chico">Para escribir la guía, abre Lápiz Mina en un computador. Aquí puedes revisarla.</p>
 <div id="ed"><div id="main"></div></div>
-<div id="pv"><div id="tabs" role="tablist"><button role="tab" data-v="prueba">Guía</button><button role="tab" data-v="pauta">Pauta</button>{ZOOM}<div id="est" hidden></div><div id="al" hidden></div><div id="nota" hidden></div><div id="sc"><div id="pages"></div></div></div>
+<div id="pv"><div id="tabs" role="tablist"><button role="tab" data-v="prueba">Guía</button><button role="tab" data-v="pauta">Pauta</button><button role="tab" data-v="pres">Presentación</button>{ZOOM}<div id="est" hidden></div><div id="al" hidden></div><div id="nota" hidden></div><div id="sc"><div id="pages"></div></div></div>
 {COLA}
 <dialog id="db"><h2>Traer del banco</h2><input id="dbF" type="search" placeholder="Buscar por título, tipo o nivel" aria-label="Buscar en el banco"><div id="dbC"></div><div class="row" style="margin-top:12px"><button class="pri" data-a="bkOk" id="dbOk">Agregar a la guía</button><button data-a="bkV" id="dbV">Elegir otro texto</button><button data-a="bkX">Cancelar</button></div></dialog>
-<script src="doc.js"></script><script src="guiadoc.js"></script><script src="word.js"></script><script src="ejemplo.js"></script><script src="guiaej.js"></script><script src="campos.js"></script><script src="guia.js"></script></body></html>
+<script src="doc.js"></script><script src="guiadoc.js"></script><script src="word.js"></script><script src="ejemplo.js"></script><script src="guiaej.js"></script><script src="campos.js"></script><script src="pres.js"></script><script src="proyector.js"></script><script src="pptx.js"></script><script src="guia.js"></script></body></html>
 ''')
 (O / 'manifest.webmanifest').write_text(json.dumps({"name": "Lápiz Mina", "short_name": "Lápiz Mina", "description": "Corrige pruebas con la cámara del celular.", "lang": "es", "id": "./", "start_url": "./", "scope": "./", "display": "standalone", "background_color": "#ffffff", "theme_color": "#c4204b", "icons": [{"src": "icono-192.png", "sizes": "192x192", "type": "image/png"}, {"src": "icono-512.png", "sizes": "512x512", "type": "image/png"}, {"src": "icono-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}]}, ensure_ascii=False, indent=1))
 files = sorted(p.name for p in O.iterdir() if p.name not in ('sw.js', '.nojekyll')); ver = hashlib.sha256(b''.join((O / f).read_bytes() for f in files)).hexdigest()[:12]

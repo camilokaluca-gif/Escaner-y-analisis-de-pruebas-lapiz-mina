@@ -22,6 +22,7 @@ function lugar(it, i) {
   return v.length ? `<div class="lug row"><span>Poner al lado de</span>${v.map(k => B('junta', `«${esc(corto(ev.items[k]))}»`, `data-k="${k}"`)).join('')}</div>` : '';
 }
 function panel(W, mal) {
+  if (vista === 'pres') return panelP();
   const rom = romG(ev), lleno = ev.items.length >= MAXI, cs = D.cursos.filter(c => c.cole || c.logo), k = tras();
   return `<section class="card ${open.i === -1 ? 'on' : ''}"><div class="hd">${B('open', `<b>Datos de la guía</b>${mal('title')}<span class="s">${esc(ev.title || 'Sin nombre')}</span>`, `data-i="-1" aria-expanded="${open.i === -1}"`)}</div>${open.i === -1 ? `<div class="bd1">${I('title', 'Nombre de la guía')}<div class="g2">${I('etq', 'Etiqueta de la esquina (opcional)')}${I('nivel', 'Nivel (opcional)', 'placeholder="8° básico"')}</div><div class="g3">${I('cole', 'Establecimiento')}${I('subject', 'Asignatura')}${I('prof', 'Docente')}</div>
 <div class="row"><label class="btn" tabindex="0">${ev.logo ? 'Cambiar logo' : 'Agregar logo'}<input type="file" accept="image/*" data-img="logo" hidden></label>${ev.logo ? `<img src="${src(ev.logo)}" alt="Logo actual" style="height:38px">${B('nologo', 'Quitar logo', '', 'lnk')}` : ''}${cs.length ? `<label class="ck">Usar logo y establecimiento de <select id="deC" style="width:auto;margin:0"><option value="">Elige un curso</option>${cs.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select></label>` : ''}</div>
@@ -57,7 +58,7 @@ function item(it, i, mal) {
 }
 /* ---------- vista previa ---------- */
 function ver() {
-  clearTimeout(tm); const y = sc.scrollTop, x = sc.scrollLeft, w = avisosG(ev), pau = vista === 'pauta', host = $('#host');
+  clearTimeout(tm); if (modoP()) return verP(); const y = sc.scrollTop, x = sc.scrollLeft, w = avisosG(ev), pau = vista === 'pauta', host = $('#host');
   $('#hojaP').textContent = `@page{size:8.5in ${ev.paper === 'oficio' ? 13 : 11}in;margin:0}`;
   const ps = paginar(pau ? { ...ev, easy: false } : ev, piezasG(ev, pau), host);
   for (const p of ps) { const b = p.firstElementChild, u = b.lastElementChild; if (u && u.getBoundingClientRect().bottom > b.getBoundingClientRect().bottom + 2) w.unshift({ m: `Página ${ps.indexOf(p) + 1}: ${u.matches('.lado') ? 'dos piezas lado a lado no caben en la hoja y se cortan. Sepáralas.' : 'hay una pieza más alta que la hoja y se corta. Divídela en dos.'}`, p: u.dataset.go || u.querySelector('[data-go]')?.dataset.go || '' }); }
@@ -164,5 +165,58 @@ Object.assign(act, {
 main.addEventListener('mousedown', e => { if (e.target.closest('[data-hu]')) e.preventDefault(); });
 main.addEventListener('change', e => { if (e.target.id !== 'deC') return; const c = D.cursos.find(x => x.id === e.target.value); if (c) cambiar(() => { ev.cole = c.cole || ev.cole; ev.logo = c.logo || ev.logo; }); });
 $('#dbF').addEventListener('input', e => { bk.f = e.target.value; bancoLista(); }); $('#dbC').addEventListener('change', e => { if (e.target.dataset.bq) bk.u[e.target.dataset.bq] = e.target.value; });
+/* ================= Pestaña Presentación ================= */
+let abP = ''; // bloque abierto en el panel
+function modoP() { // al entrar o salir de la pestaña cambia también el panel izquierdo
+  const on = vista === 'pres', b = document.body.classList; if (on && !ev.pr) ev.pr = nuevo.pres(); if (b.contains('pres') !== on) { b.toggle('pres', on); if (on) abP ||= 'x' + (ev.pr.ex[0]?.id || ''); pintar(); ed.scrollTop = 0; } return on;
+}
+const QUE = { ini: 'Portada', obj: 'Objetivo' };
+function panelP() {
+  const pr = ev.pr, l = orden(ev), cta = {}; for (const d of laminas(ev)) cta[d.b] = (cta[d.b] || 0) + 1; const nd = k => `<span class="s">${cta[k] ? pl(cta[k], 'diapositiva') : 'Sin diapositivas'}</span>`;
+  return `<section class="add" style="margin-bottom:12px"><div class="g2">${S('pr.tema', 'Colores', Object.entries(TEMAS).map(([k, t]) => [k, t.n]))}${S('pr.resp', 'Respuestas', [['clic', 'Aparecen con un clic'], ['notas', 'Solo en las notas del PPT']])}</div><div class="row" style="margin-top:8px">${K('pr.ir', 'Mostrar las ideas de a una')}</div></section>
+<p class="s" style="margin:0 0 8px">Marca lo que quieres proyectar. Los textos se cambian en la pestaña Guía.</p>`
+    + l.map((b, i) => {
+      if (b.e) { const e = b.e, on = abP === b.k; return `<section class="card ex ${on ? 'on' : ''}"><div class="hd">${B('pAb', `<b>${esc(plain(e.title) || plain(e.q).slice(0, 40) || 'Diapositiva propia')}</b>${nd(b.k)}`, `data-k="${b.k}" aria-expanded="${on}"`)}${B('pMv', '↑', `data-id="${e.id}" data-s="-1" aria-label="Subir diapositiva" title="Subir" ${i > 1 ? '' : 'disabled'}`, 'ic')}${B('pMv', '↓', `data-id="${e.id}" data-s="1" aria-label="Bajar diapositiva" title="Bajar" ${i < l.length - 1 ? '' : 'disabled'}`, 'ic')}${B('pRm', '✕', `data-id="${e.id}" aria-label="Eliminar diapositiva" title="Eliminar"`, 'ic')}</div>${on ? `<div class="bd1">${propiaEd(e, b.j)}</div>` : ''}</section>`; }
+      const v = b.k === 'ini' || (b.it ? seVe(pr, b.it) : pr.v.obj !== false), n = b.it ? esc(plain(b.it.title) || plain(b.it.bt) || PZ[b.it.type].name) : QUE[b.k];
+      return `<div class="pz ${v ? '' : 'off'} ${abP === b.k ? 'act' : ''}" data-b="${b.k}"><label class="ck">${b.k === 'ini' ? '<input type="checkbox" checked disabled>' : `<input type="checkbox" data-ver="${b.k}" ${v ? 'checked' : ''}>`}<b>${n}</b></label>${v ? nd(b.k) : `<span class="s">${b.it ? PZ[b.it.type].name : 'No se proyecta'}</span>`}</div>`;
+    }).join('') + `<div class="row" style="margin-top:12px">${B('pAdd', '+ Agregar diapositiva', '', 'pri')}</div><p class="s">Quedará después de lo último que elegiste. Sirve para una motivación, una imagen, un video o una pregunta que no va en la guía.</p>`;
+}
+function propiaEd(e, j) {
+  const P = `pr.ex.${j}`, v = enlace(e.url), f = VIDS.get(e.id), est = e.url ? v ? v.id ? 'Se verá dentro de la presentación. En el PPT se abrirá en el navegador.' : 'No es de YouTube: se abrirá en otra pestaña del navegador.' : 'Ese enlace no parece correcto. Cópialo completo desde el navegador.' : e.vn ? f ? `Listo: «${esc(e.vn)}», ${num(Math.round(f.f.size / 1e5) / 10)} MB. No se guarda en la app: la próxima vez tendrás que elegirlo de nuevo.` : `Elige de nuevo «${esc(e.vn)}»: los videos no se guardan en la app.` : '';
+  return `${I(P + '.title', 'Título')}${R(P + '.q', 'Pregunta o frase', 'Opcional. ¿Qué crees que pasó aquí?')}
+<div class="row"><label class="btn" tabindex="0">${e.img ? 'Cambiar imagen' : 'Agregar imagen'}<input type="file" accept="image/*" data-img="${P}" hidden></label>${e.img ? B('noimg', 'Quitar imagen', `data-l="${P}"`, 'lnk') : ''}</div>
+${e.img && plain(e.q) ? `<div class="g2">${S(P + '.modo', 'Cómo se ve la imagen', [['auto', 'Automático'], ['llena', 'Pantalla completa'], ['lado', 'Al lado de la pregunta']])}${S(P + '.pos', 'En pantalla completa, la pregunta va', [['b', 'Abajo'], ['a', 'Arriba']])}</div>` : ''}
+${I(P + '.url', 'Video: pega el enlace de YouTube', 'placeholder="https://www.youtube.com/watch?v=…" inputmode="url"')}
+<div class="row"><span class="s">o</span><label class="btn" tabindex="0">${e.vn && !e.url ? 'Cambiar archivo de video' : 'Elegir un archivo de video'}<input type="file" accept="video/mp4,.mp4,.m4v" data-vid="${e.id}" hidden></label>${e.vn || e.url ? B('pNv', 'Quitar video', `data-id="${e.id}"`, 'lnk') : ''}</div><p class="s vivo" style="margin:0" role="status">${est}</p>`;
+}
+/* Vista previa: todas las diapositivas, con las respuestas a la vista */
+function verP() {
+  const y = sc.scrollTop, falta = idsImg(ev).some(i => !DIM[i] && verImg(i)); if (falta) return void medir(ev).then(() => vista === 'pres' && verP()); const ls = laminas(ev); $('#hojaP').textContent = '@page{size:13.333in 7.5in;margin:0}';
+  pages.replaceChildren(...ls.map((d, i) => { const n = nodo(`<div class="mini" data-b="${d.b}" data-n="${i}"><div class="r"><b>${i + 1}</b>${d.np ? `<span>${pl(d.np, 'clic')}</span>` : ''}${d.nt ? '<span>Con notas</span>' : ''}<button data-a="pDesde" data-n="${i}">Proyectar desde aquí</button></div><div class="mk"></div></div>`); n.lastElementChild.append(dibujaL(d, i, ev.pr.tema)); return n; }));
+  $('#al').hidden = true; sc.scrollTop = y; ajustar(); $('#tot').textContent = pl(ls.length, 'diapositiva'); for (const b of document.querySelectorAll('[role=tab]')) b.setAttribute('aria-selected', b.dataset.v === vista); marcaP();
+}
+const marcaP = sube => { const l = [...pages.querySelectorAll('.mini')]; l.forEach(e => e.classList.toggle('act', e.dataset.b === abP)); if (sube) l.find(e => e.dataset.b === abP)?.scrollIntoView({ block: 'nearest' }); };
+function alBloque(b, i) { abP = b; pintar(); marcaP(); pages.querySelectorAll('.mini')[i]?.scrollIntoView({ block: 'center' }); }
+async function traeVideo(id, f) { // solo se comprueba que el navegador lo lea y se saca una imagen para la portada
+  if (!/\.(mp4|m4v)$/i.test(f.name) && f.type !== 'video/mp4') return toast('Usa un video MP4: es el formato que PowerPoint también reproduce.'); if (f.size > 2e8) return toast('Ese video pesa más de 200 MB. Usa uno más corto o un enlace.');
+  const url = URL.createObjectURL(f), v = document.createElement('video'), en = (n, t = 8000) => new Promise((r, x) => { v.addEventListener(n, r, { once: true }); v.addEventListener('error', x, { once: true }); setTimeout(x, t); });
+  try {
+    v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url; await en('loadeddata'); if (!v.videoWidth) throw 0; const s = en('seeked'); v.currentTime = Math.min(1, (v.duration || 2) / 3); await s;
+    const c = document.createElement('canvas'), k = Math.min(1, 1280 / v.videoWidth); c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k); c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+    const a = VIDS.get(id); if (a) URL.revokeObjectURL(a.url); VIDS.set(id, { f, url, w: v.videoWidth, h: v.videoHeight, po: c.toDataURL('image/jpeg', .85) }); cambiar(() => { const e = ev.pr.ex.find(e => e.id === id); if (e) { e.vn = f.name; e.url = ''; } });
+  } catch { URL.revokeObjectURL(url); toast('No se pudo leer ese video. Prueba con otro MP4 o con un enlace.'); }
+}
+const faltaV = () => ev.pr.ex.filter(e => e.vn && !e.url && !VIDS.has(e.id));
+Object.assign(act, {
+  pAb: d => { abP = abP === d.k ? '' : d.k; pintar(); marcaP(true); },
+  pMv: d => cambiar(() => moverLam(ev, d.id, +d.s)), pRm: d => { cambiar(() => { ev.pr.ex = ev.pr.ex.filter(e => e.id !== d.id); }); toast('Diapositiva eliminada', true); },
+  pAdd: () => { const l = orden(ev), i = l.findIndex(b => b.k === abP), a = i < 0 ? l.at(-1) : l[i], e = nuevo.lam(a.e ? 'ini' : a.k); if (a.e) { let u = 'ini'; for (const b of l) { if (b === a) break; if (!b.e) u = b.k; } e.tras = u; } cambiar(() => { const k = a.e ? ev.pr.ex.findIndex(x => x.id === a.e.id) + 1 : ev.pr.ex.findIndex(x => x.tras === e.tras); ev.pr.ex.splice(k < 0 ? ev.pr.ex.length : k, 0, e); abP = 'x' + e.id; }, `pr.ex.${ev.pr.ex.length}.title`); const n = main.querySelector('.card.ex.on input'); n?.focus(); },
+  pNv: d => cambiar(() => { const e = ev.pr.ex.find(e => e.id === d.id); e.url = e.vn = ''; }),
+  pDesde: async d => { await medir(ev); proyectar(+d.n); }, pres: async () => { flush(); await medir(ev); proyectar(0); if (faltaV().length) toast(`Falta elegir el archivo «${faltaV()[0].vn}».`); },
+  ppt: async () => { flush(); await medir(ev); const f = faltaV()[0]; app.archivo(`${plain(ev.title) || 'Presentación'}.pptx`, await pptx(ev)); if (f) toast(`El PPT quedó sin el video «${f.vn}»: elígelo en su diapositiva y descarga de nuevo.`); }
+});
+main.addEventListener('change', e => { const t = e.target; if (t.dataset.ver) cambiar(() => { ev.pr.v[t.dataset.ver] = t.checked; abP = t.dataset.ver; }); if (t.dataset.vid && t.files[0]) traeVideo(t.dataset.vid, t.files[0]); });
+main.addEventListener('click', e => { const z = e.target.closest('.pz'); if (!z || e.target.closest('label')) return; abP = z.dataset.b; marcaP(true); main.querySelectorAll('.pz').forEach(x => x.classList.toggle('act', x === z)); });
+pages.addEventListener('click', e => { const m = e.target.closest('.mini'); if (!m || e.target.closest('button')) return; abP = m.dataset.b; pintar(); marcaP(); main.querySelector(`.card.ex.on,[data-b="${abP}"]`)?.scrollIntoView({ block: 'center' }); });
 addEventListener('pagehide', flush); document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
 abrir(); document.fonts.ready.then(ver); Promise.all(["11pt 'Atkinson Hyperlegible Next'", "700 11pt 'Atkinson Hyperlegible Next'", '700 11pt Lexend'].map(f => document.fonts.load(f))).then(ver);

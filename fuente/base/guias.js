@@ -8,7 +8,7 @@ function vGuias() {
   if (!l.length) return `<h1>Guías</h1><p>Crea guías de contenido, de lectura o de ejercicios con el mismo formato de tus pruebas. Se responden en la misma hoja y tienen su pauta aparte.</p><button class="pri" data-a="guNew">Crear una guía</button>`;
   return `<div class="row sp"><h1>Guías</h1><button class="pri" data-a="guNew">Crear una guía</button></div><ul class="list gul">${l.map(g => `<li><a class="item" href="#guia-${g.id}"><div><b>${h(g.title || 'Guía sin nombre')}</b><br><span class="s">${h([g.etq, 'Cambiada el ' + dia_(g.mod || g.at)].filter(Boolean).join(' · '))}</span></div></a><div class="row"><button data-a="guDup" data-id="${g.id}" aria-label="Duplicar ${h(g.title)}">Duplicar</button><button class="lnk" data-a="guDel" data-id="${g.id}" aria-label="Eliminar ${h(g.title)}">Eliminar</button></div></li>`).join('')}</ul>`;
 }
-const vGuia = g => `<div class="row edh"><h1 id="edT">${h(g.title || 'Guía sin nombre')}</h1><div class="tabs"><a href="#guias">Volver a mis guías</a></div></div><iframe id="elab" data-id="${g.id}" src="guia.html" title="Editor de la guía"></iframe>`;
+const vGuia = g => `<div class="row edh"><h1 id="edT">${h(g.title || 'Guía sin nombre')}</h1><div class="tabs"><a href="#guias">Volver a mis guías</a></div></div><iframe id="elab" data-id="${g.id}" src="guia.html" title="Editor de la guía" allow="fullscreen; autoplay; screen-wake-lock" allowfullscreen></iframe>`;
 /* Puente con el editor de guías */
 window.guias = {
   img: id => window.elaborar.img(id), subir: (f, logo) => window.elaborar.subir(f, logo), archivo: save, banco: () => clone(banco()),

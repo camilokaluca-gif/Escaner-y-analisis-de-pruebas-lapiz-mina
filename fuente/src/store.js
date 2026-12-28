@@ -104,7 +104,7 @@ const linkText = () => { const n = Link.count(); return n ? `Conectado con ${n} 
 async function setLink(code) { await conf.set('link', code || null); await Link.start(code); }
 
 /* Ofrecer guardar o compartir un archivo: en el celular abre el menú del sistema (LocalSend, WhatsApp, imprimir…) */
-const MIME = { pdf: 'application/pdf', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', json: 'application/json', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
+const MIME = { pdf: 'application/pdf', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', json: 'application/json', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
 async function save(filename, data) {
   filename = filename.replace(/[\\/:*?"<>|]+/g, '-'); const type = MIME[filename.split('.').pop()], f = new File([data], filename, { type });
   if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); return; } catch (e) { if (e.name === 'AbortError') return; } }

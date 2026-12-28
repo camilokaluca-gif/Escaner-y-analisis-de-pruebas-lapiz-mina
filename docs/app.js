@@ -117,7 +117,7 @@ const linkText = () => { const n = Link.count(); return n ? `Conectado con ${n} 
 async function setLink(code) { await conf.set('link', code || null); await Link.start(code); }
 
 /* Ofrecer guardar o compartir un archivo: en el celular abre el menú del sistema (LocalSend, WhatsApp, imprimir…) */
-const MIME = { pdf: 'application/pdf', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', json: 'application/json', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
+const MIME = { pdf: 'application/pdf', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', json: 'application/json', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
 async function save(filename, data) {
   filename = filename.replace(/[\\/:*?"<>|]+/g, '-'); const type = MIME[filename.split('.').pop()], f = new File([data], filename, { type });
   if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
@@ -1100,7 +1100,7 @@ function vGuias() {
   if (!l.length) return `<h1>Guías</h1><p>Crea guías de contenido, de lectura o de ejercicios con el mismo formato de tus pruebas. Se responden en la misma hoja y tienen su pauta aparte.</p><button class="pri" data-a="guNew">Crear una guía</button>`;
   return `<div class="row sp"><h1>Guías</h1><button class="pri" data-a="guNew">Crear una guía</button></div><ul class="list gul">${l.map(g => `<li><a class="item" href="#guia-${g.id}"><div><b>${h(g.title || 'Guía sin nombre')}</b><br><span class="s">${h([g.etq, 'Cambiada el ' + dia_(g.mod || g.at)].filter(Boolean).join(' · '))}</span></div></a><div class="row"><button data-a="guDup" data-id="${g.id}" aria-label="Duplicar ${h(g.title)}">Duplicar</button><button class="lnk" data-a="guDel" data-id="${g.id}" aria-label="Eliminar ${h(g.title)}">Eliminar</button></div></li>`).join('')}</ul>`;
 }
-const vGuia = g => `<div class="row edh"><h1 id="edT">${h(g.title || 'Guía sin nombre')}</h1><div class="tabs"><a href="#guias">Volver a mis guías</a></div></div><iframe id="elab" data-id="${g.id}" src="guia.html" title="Editor de la guía"></iframe>`;
+const vGuia = g => `<div class="row edh"><h1 id="edT">${h(g.title || 'Guía sin nombre')}</h1><div class="tabs"><a href="#guias">Volver a mis guías</a></div></div><iframe id="elab" data-id="${g.id}" src="guia.html" title="Editor de la guía" allow="fullscreen; autoplay; screen-wake-lock" allowfullscreen></iframe>`;
 /* Puente con el editor de guías */
 window.guias = {
   img: id => window.elaborar.img(id), subir: (f, logo) => window.elaborar.subir(f, logo), archivo: save, banco: () => clone(banco()),
